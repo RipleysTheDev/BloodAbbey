@@ -10,7 +10,7 @@ A free, open-source retro shooter with its own engine, written entirely in <a hr
 <h3 align="center">⬇ Download for <a href="https://github.com/RipleysTheDev/BloodAbbey/releases/latest/download/BloodAbbey.zip">Windows</a> or <a href="https://github.com/RipleysTheDev/BloodAbbey/releases/latest/download/BloodAbbey-linux.tar.gz">Linux</a></h3>
 <p align="center">Free, about 200 KB, 64-bit. Unpack, open <code>BloodAbbey.exe</code> (or <code>bloodabbey</code> on Linux), regret it.</p>
 
-https://github.com/user-attachments/assets/8af0f896-0de3-4e2f-bdda-dbb9bbabcd7c
+https://github.com/user-attachments/assets/f64f0c99-7ca1-45b7-8490-f78871ffc3c9
 
 ![The keepers](screenshots/keepers.png)
 
