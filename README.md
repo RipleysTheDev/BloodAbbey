@@ -55,6 +55,10 @@ BloodAbbey has its own engine, written from scratch in Blood, with no game engin
 - Levels 4 and up are built by code, always the same way.
 - A software renderer draws every pixel on the processor.
 
+## Support
+
+BloodAbbey is free. If you enjoy it, you can [buy me a coffee on Ko-fi](https://ko-fi.com/ripleys).
+
 ## Licence
 
 Copyright (c) 2026 RipleysTheDev.
