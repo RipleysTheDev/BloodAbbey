@@ -77,6 +77,6 @@ BloodAbbey is free. If you enjoy it, you can [buy me a coffee on Ko-fi](https://
 
 Copyright (c) 2026 RipleysTheDev.
 
-BloodAbbey is open source under the [MIT licence](LICENSE.txt): use it, change it, share it, even sell it, as long as you keep the copyright notice. That covers the code, art, music and levels, and also the 1.2 download, which still has the older licence file inside.
+BloodAbbey is open source under the [MIT licence](LICENSE.txt): use it, change it, share it, even sell it, as long as you keep the copyright notice. That covers the code, the monster scripts, art, music and levels, and also the 1.2 download, which still has the older licence file inside.
 
 Parts of Blood's runtime are included under their own licences, found in [third-party](third-party/).
