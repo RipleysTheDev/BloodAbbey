@@ -4,11 +4,11 @@
 
 <p align="center">
 <b>It rains blood, the bells won't stop, and everything in the abbey wants a word with you.</b><br>
-A free, open-source retro shooter with its own engine, written entirely in <a href="https://blood-lang.org/">Blood</a>. The whole game is about 290 KB.
+A free, open-source retro shooter with its own engine, written entirely in <a href="https://blood-lang.org/">Blood</a>. The whole game is 294 KB on Windows and 365 KB on Linux.
 </p>
 
 <h3 align="center">⬇ Download for <a href="https://github.com/RipleysTheDev/BloodAbbey/releases/latest/download/BloodAbbey.zip">Windows</a> or <a href="https://github.com/RipleysTheDev/BloodAbbey/releases/latest/download/BloodAbbey-linux.tar.gz">Linux</a></h3>
-<p align="center">Free, about 200 KB, 64-bit. Unpack, open <code>BloodAbbey.exe</code> (or <code>bloodabbey</code> on Linux), regret it.</p>
+<p align="center">Free, 64-bit. The download is 159 KB for Windows and 202 KB for Linux. Unpack, open <code>BloodAbbey.exe</code> (or <code>bloodabbey</code> on Linux), regret it.</p>
 
 https://github.com/user-attachments/assets/f64f0c99-7ca1-45b7-8490-f78871ffc3c9
 
