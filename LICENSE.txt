@@ -1,0 +1,38 @@
+BLOODABBEY - FREE GAME LICENCE
+Copyright (c) 2026 RipleysTheDev ("the author"). All rights reserved
+except for what this licence allows.
+
+BloodAbbey is free. You do not have to pay for it, now or later.
+
+YOU MAY
+- Play it, on as many computers as you like, at home, at school or at work.
+- Give copies away, or put them online for others to download, as long as
+  the copies are complete, unchanged, free of charge, and include this file
+  and the "third-party" folder.
+- Make and share videos, streams, screenshots and reviews of it, and earn
+  money from those.
+
+YOU MAY NOT, WITHOUT THE AUTHOR'S WRITTEN PERMISSION
+(ask at https://github.com/RipleysTheDev)
+- Sell it, rent it, or put it behind a payment or in a paid bundle.
+- Copy or reuse any part of it in something else. That includes its
+  pictures and textures, monsters, levels, music, sounds, texts, name and
+  title, its engine and its code.
+- Share changed versions of it.
+- Say or suggest that you made it.
+
+These limits do not take away any right the law gives you regardless of
+a licence.
+
+OTHER PEOPLE'S WORK
+BloodAbbey is written in the Blood programming language and contains parts
+of its runtime and standard library. Those parts belong to their authors
+and stay under their own licences, found in the "third-party" folder.
+Nothing in this licence limits what those licences allow.
+
+NO WARRANTY
+The game comes as it is, without any promise that it works or suits a
+purpose. As far as the law allows, the author is not liable for any damage
+that comes from using it.
+
+If you break this licence, your permission to use the game ends.
