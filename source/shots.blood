@@ -1,7 +1,7 @@
 namespace bloodabbey.shots
 
 // Developer tool, not part of the game: saves frames as PPM pictures and times the renderer.
-fn save(s: bloodabbey.Screen, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn save(s: bloodabbey.Screen, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let b = std.bytes.Bytes.new()
     b.push_str("P6 480 300 255\n")
     for p in s.px {
@@ -105,6 +105,24 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
         if i == 2 { for n in 0..20 { g.step(bloodabbey.Input {}, 0.03) } }
         g.draw(mut s, art)
         save(s, "../temp/find$i.ppm")?
+    }
+    // The map after a minute and a half of play, then a hit from the left on a shot that lands.
+    for i in 0..3 {
+        let g = bloodabbey.Game.start([0u64, 7, 20][i])
+        let b = bloodabbey.Bot.new(5)
+        bloodabbey.play_level(mut g, mut b, true, false, 90.0, 0.02)
+        g.phase = .Playing
+        g.map = i < 2
+        g.note_time = 0.0
+        if i == 2 {
+            g.health = 64.0
+            g.pain = 0.3
+            g.blamed = true
+            g.blame = g.angle - 1.3
+            g.struck = 0.1
+        }
+        g.draw(mut s, art)
+        save(s, "../temp/map$i.ppm")?
     }
     let g = bloodabbey.Game.start(0)
     let t2 = std.perf.now_ns()

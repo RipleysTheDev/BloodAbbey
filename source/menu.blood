@@ -13,31 +13,48 @@ pub const BRIGHT: u64 = 4
 pub const ALWAYS_RUN: u64 = 5
 pub const FULLSCREEN: u64 = 6
 const KEYS: u64 = 7
-pub const SETTINGS_SIZE: u64 = 39
-const ACTIONS: u64 = 16
+const ACTIONS: u64 = 17
+pub const MAP_KEY: u64 = 16
+// Added in 1.3, so it lives behind the keys. Older saves stop before the map keys.
+pub const DIFFICULTY: u64 = 41
+pub const SETTINGS_SIZE: u64 = 42
+pub const OLD_SETTINGS_SIZE: u64 = 39
 
-/// Version, six values, then a main and a spare key for every action.
+/// Version, six values, a main and a spare key for every action, then the difficulty.
 @repr(C) @derive(Copy)
-pub struct Settings { data: [u8; 39] }
+pub struct Settings { data: [u8; 42] }
 
 pub fn Settings.new() -> Settings {
     Settings { data: [1, 10, 7, 8, 5, 0, 0,
-        'W', 38, 'S', 40, 'A', 0, 'D', 0, 37, 0, 39, 0, 1, 17, 'E', 32, 16, 0, '1', 0, '2', 0, '3', 0, '4', 0, '5', 0, '6', 0, '7', 0] }
+        'W', 38, 'S', 40, 'A', 0, 'D', 0, 37, 0, 39, 0, 1, 17, 'E', 32, 16, 0, '1', 0, '2', 0, '3', 0, '4', 0, '5', 0, '6', 0, '7', 0, 9, 'M', 1] }
 }
 
-fn most(value: u64) -> u8 { match value { MOUSE => 20, ALWAYS_RUN | FULLSCREEN => 1, _ => 10 } }
+fn most(value: u64) -> u8 { match value { MOUSE => 20, ALWAYS_RUN | FULLSCREEN => 1, DIFFICULTY => 2, _ => 10 } }
 
 /// Whether saved settings can be trusted.
 pub fn Settings.valid(s: Settings) -> bool {
     for i in 1..KEYS { if s.data[i] > most(i) { return false } }
-    s.data[0] == 1 && s.data[MOUSE] > 0
+    s.data[0] == 1 && s.data[MOUSE] > 0 && s.data[DIFFICULTY] <= 2
 }
+
+/// Settings saved before 1.3, with the new ones at their defaults. A key already in use stays where it was.
+pub fn Settings.upgraded(old: Settings) -> Settings {
+    let s = Settings.new()
+    for i in 0..OLD_SETTINGS_SIZE { s.data[i] = old.data[i] }
+    for i in KEYS..OLD_SETTINGS_SIZE {
+        for k in OLD_SETTINGS_SIZE..DIFFICULTY { if s.data[k] == s.data[i] { s.data[k] = 0 } }
+    }
+    s
+}
+
+// The setting shown on a row of the settings page.
+fn setting_at(row: u64) -> u64 { if row == 0 { DIFFICULTY } else { row } }
 
 pub fn Settings.key(s: Settings, action: u64, spare: u64) -> u8 { s.data[KEYS + action * 2 + spare] }
 
 /// Gives a key to an action and takes it away from any other.
 pub fn Settings.bind(mut s: Settings, action: u64, spare: u64, key: u8) {
-    for i in KEYS..SETTINGS_SIZE { if s.data[i] == key { s.data[i] = 0 } }
+    for i in KEYS..DIFFICULTY { if s.data[i] == key { s.data[i] = 0 } }
     s.data[KEYS + action * 2 + spare] = key
 }
 
@@ -82,10 +99,10 @@ pub fn Menu.pause(mut m: Menu) {
     m.row = 0
 }
 
-fn Menu.rows(m: Menu) -> u64 { match m.page { .Home => 5 - m.skipped(), .Settings => 8, .Controls => ACTIONS + 2 } }
+fn Menu.rows(m: Menu) -> u64 { match m.page { .Home => 5 - m.skipped(), .Settings => 9, .Controls => ACTIONS + 2 } }
 
 fn Menu.row_y(m: Menu, row: u64) -> i64 {
-    match m.page { .Home => 146 + row.to_i64() * 24, .Settings => 74 + row.to_i64() * 24, .Controls => 50 + row.to_i64() * 13 }
+    match m.page { .Home => 146 + row.to_i64() * 24, .Settings => 62 + row.to_i64() * 24, .Controls => 52 + row.to_i64() * 12 }
 }
 
 // Home always has five entries, but without a game to go on with the first is left out.
@@ -104,7 +121,7 @@ pub fn Menu.step(mut m: Menu, mut s: Settings, p: Press) -> MenuAct {
     let was = m.row
     let over = false
     if p.moved || p.click || p.held {
-        let tall: i64 = if m.page == .Controls { 13 } else { 24 }
+        let tall: i64 = if m.page == .Controls { 12 } else { 24 }
         let y = p.y - m.row_y(0) + 5
         if y >= 0 && y / tall < rows.to_i64() && p.x > (if m.page == .Home { 20 } else { 80 }) && p.x < 400 {
             over = true
@@ -144,16 +161,19 @@ pub fn Menu.step(mut m: Menu, mut s: Settings, p: Press) -> MenuAct {
         }
         .Settings => {
             let fresh = Settings.new()
-            if m.row == 6 {
+            if m.row == 7 {
                 if !go { return act }
                 for i in 1..KEYS { s.data[i] = fresh.data[i] }
+                s.data[DIFFICULTY] = fresh.data[DIFFICULTY]
                 return .Save
             }
-            if m.row > 6 { return act }
-            let at = m.row + 1
+            if m.row > 7 { return act }
+            let at = setting_at(m.row)
             let low: u8 = if at == MOUSE { 1 } else { 0 }
             let v = s.data[at]
-            if at >= ALWAYS_RUN {
+            if at == DIFFICULTY {
+                if go || p.right { v = (v + 1) % 3 } else if p.left { v = (v + 2) % 3 }
+            } else if at >= ALWAYS_RUN {
                 if go || p.left || p.right { v = 1 - v }
             } else if p.left && v > low { v -= 1 } else if p.right && v < most(at) { v += 1 } else if p.held && p.x >= 256 && p.x < 400 {
                 let k = std.num.clamp((p.x - 264).to_f64() / 120.0, 0.0, 1.0)
@@ -170,7 +190,7 @@ pub fn Menu.step(mut m: Menu, mut s: Settings, p: Press) -> MenuAct {
             if !go { return act }
             if m.row == ACTIONS {
                 let fresh = Settings.new()
-                for i in KEYS..SETTINGS_SIZE { s.data[i] = fresh.data[i] }
+                for i in KEYS..DIFFICULTY { s.data[i] = fresh.data[i] }
                 return .Save
             }
             m.waiting = true
@@ -240,20 +260,20 @@ pub fn Menu.draw(m: Menu, set: Settings, mut s: Screen) {
             fill_rect(mut s, 20, y.to_u64() + 2, 3, 9, 0xFF8A8488)
             fill_rect(mut s, 38, y.to_u64() + 6, 3, 1, 0xFFFFFFFF)
             fill_rect(mut s, 46, y.to_u64() + 17, 150, 2, 0xFFC02028)
-        } else if on { fill_rect(mut s, 80, (y - (if m.page == .Controls { 3 } else { 5 })).to_u64(), 320, if m.page == .Controls { 13 } else { 24 }, 0xFF4A1018) }
+        } else if on { fill_rect(mut s, 80, (y - (if m.page == .Controls { 3 } else { 5 })).to_u64(), 320, if m.page == .Controls { 12 } else { 24 }, 0xFF4A1018) }
         if m.page == .Home {
             label(mut s, 46, y, match i + m.skipped() { 0 => if m.started { "RESUME" } else if m.saved == SECRET { "CONTINUE  HIDDEN LEVEL" } else { "CONTINUE  LEVEL ${m.saved + 1}" }, 1 => if m.started { "RESTART LEVEL" } else { "NEW GAME" }, 2 => "SETTINGS", 3 => "CONTROLS", _ => "QUIT" }, ink, 2)
         } else if i + 1 == m.rows() { center(mut s, y, "BACK", ink, if m.page == .Settings { 2 } else { 1 }) } else if i + 2 == m.rows() { center(mut s, y, "RESET TO DEFAULTS", ink, if m.page == .Settings { 2 } else { 1 }) } else if m.page == .Settings {
-            label(mut s, 92, y, match i { 0 => "MOUSE SPEED", 1 => "MUSIC", 2 => "EFFECTS", 3 => "BRIGHTNESS", 4 => "ALWAYS RUN", _ => "FULL SCREEN" }, ink, 2)
-            let v = set.data[i + 1]
-            if i + 1 >= ALWAYS_RUN { label(mut s, 264, y, if v == 1 { "ON" } else { "OFF" }, ink, 2) } else {
-                let long = v.to_u64() * 120 / most(i + 1).to_u64()
+            label(mut s, 92, y, match i { 0 => "DIFFICULTY", 1 => "MOUSE SPEED", 2 => "MUSIC", 3 => "EFFECTS", 4 => "BRIGHTNESS", 5 => "ALWAYS RUN", _ => "FULL SCREEN" }, ink, 2)
+            let v = set.data[setting_at(i)]
+            if i == 0 { label(mut s, 264, y, match v { 0 => "MERCIFUL", 1 => "NORMAL", _ => "WICKED" }, ink, 2) } else if i >= ALWAYS_RUN { label(mut s, 264, y, if v == 1 { "ON" } else { "OFF" }, ink, 2) } else {
+                let long = v.to_u64() * 120 / most(i).to_u64()
                 fill_rect(mut s, 264, y.to_u64() + 4, 120, 6, 0xFF100408)
                 fill_rect(mut s, 264, y.to_u64() + 4, long, 6, 0xFFD02830)
                 fill_rect(mut s, 262 + long, y.to_u64(), 4, 14, ink)
             }
         } else {
-            label(mut s, 92, y, match i { 0 => "FORWARD", 1 => "BACK", 2 => "STEP LEFT", 3 => "STEP RIGHT", 4 => "TURN LEFT", 5 => "TURN RIGHT", 6 => "FIRE", 7 => "OPEN", 8 => "RUN", 9 => "NAIL GUN", 10 => "SCATTERHORN", 11 => "THURIBLE", 12 => "STORM LANTERN", 13 => "BONE HARROW", 14 => "ROSE LENS", _ => "DROWNED BELL" }, ink, 1)
+            label(mut s, 92, y, match i { 0 => "FORWARD", 1 => "BACK", 2 => "STEP LEFT", 3 => "STEP RIGHT", 4 => "TURN LEFT", 5 => "TURN RIGHT", 6 => "FIRE", 7 => "OPEN", 8 => "RUN", 9 => "NAIL GUN", 10 => "SCATTERHORN", 11 => "THURIBLE", 12 => "STORM LANTERN", 13 => "BONE HARROW", 14 => "ROSE LENS", 15 => "DROWNED BELL", _ => "MAP" }, ink, 1)
             for spare in 0..2 {
                 let here = on && m.spare == spare
                 let text = if here && m.waiting { "PRESS A KEY" } else { key_name(set.key(i, spare)) }
@@ -311,7 +331,7 @@ test "settings stay in range and every page leads back" {
     m.step(mut s, Press { down: true })
     m.step(mut s, Press { enter: true })
     assert m.page == .Settings
-    for row in 0..6 {
+    for row in 0..7 {
         m.row = row
         for i in 0..30 { m.step(mut s, Press { left: true }) }
         assert s.valid()
@@ -320,8 +340,8 @@ test "settings stay in range and every page leads back" {
     }
     assert s.data[MOUSE] == 20 && s.data[MUSIC] == 10
     // Dragging sets a slider from the pointer.
-    m.row = 1
-    m.step(mut s, Press { held: true, x: 324, y: 103 })
+    m.row = 2
+    m.step(mut s, Press { held: true, x: 324, y: 115 })
     assert s.data[MUSIC] == 5
     assert m.step(mut s, Press { back: true }) == .Save
     assert m.page == .Home && m.row == 1
@@ -376,4 +396,14 @@ test "every menu page draws, and every key has a name" {
     }
     for level in 0..11 { s.brighten(level.to_u8()) }
     for k in 0..256 { assert key_name(k.to_u8()).len() > 0 && key_name(k.to_u8()).len() < 16 }
+}
+
+test "settings from before 1.3 are kept" {
+    let old = Settings.new()
+    old.data[MUSIC] = 3
+    old.bind(6, 0, 'M')
+    for i in OLD_SETTINGS_SIZE..SETTINGS_SIZE { old.data[i] = 0 }
+    let s = old.upgraded()
+    assert s.valid() && s.data[MUSIC] == 3 && s.key(6, 0) == 'M'
+    assert s.key(MAP_KEY, 0) == 9 && s.key(MAP_KEY, 1) == 0 && s.data[DIFFICULTY] == 1
 }

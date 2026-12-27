@@ -381,9 +381,17 @@ test "only the keeper holds the gate" {
     let gate: u64 = 0
     for i in 0..g.level.cells.len() { if g.level.cells[i].kind == .Gate { gate = i } }
     g.summon(2, 1.5, 1.5, 0.0, false)
-    g.x = (gate % MAP_W).to_f64() + 0.5
-    g.y = (gate / MAP_W).to_f64() - 0.5
-    g.angle = 1.5707963
+    // From the side that is the arena.
+    for i in 0..4 {
+        let a = i.to_f64() * 1.5707963
+        let x = (gate % MAP_W).to_f64() + 0.5 - a.cos()
+        let y = (gate / MAP_W).to_f64() + 0.5 - a.sin()
+        if g.level.at(x, y).kind == .Open && g.level.at(x, y).sky {
+            g.x = x
+            g.y = y
+            g.angle = a
+        }
+    }
     g.use_door()
     assert !g.level.cells[gate].opening
     for i in 0..g.monsters.len() { if g.monsters[i].full > 0.0 { g.monsters[i].mood = .Dead } }

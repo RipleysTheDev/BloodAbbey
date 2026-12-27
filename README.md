@@ -4,11 +4,11 @@
 
 <p align="center">
 <b>It rains blood, the bells won't stop, and everything in the abbey wants a word with you.</b><br>
-A free, open-source retro shooter with its own engine, written entirely in <a href="https://blood-lang.org/">Blood</a>. The whole game is about 260 KB.
+A free, open-source retro shooter with its own engine, written entirely in <a href="https://blood-lang.org/">Blood</a>. The whole game is about 290 KB.
 </p>
 
 <h3 align="center"><a href="https://github.com/RipleysTheDev/BloodAbbey/releases/latest/download/BloodAbbey.zip">⬇ Download BloodAbbey</a></h3>
-<p align="center">Free, 140 KB, Windows 10 or 11 (64-bit). Unzip, open <code>BloodAbbey.exe</code>, regret it.</p>
+<p align="center">Free, 160 KB, Windows 10 or 11 (64-bit). Unzip, open <code>BloodAbbey.exe</code>, regret it.</p>
 
 https://github.com/user-attachments/assets/8af0f896-0de3-4e2f-bdda-dbb9bbabcd7c
 
@@ -16,11 +16,14 @@ https://github.com/user-attachments/assets/8af0f896-0de3-4e2f-bdda-dbb9bbabcd7c
 
 ## What you are in for
 
-- **40 levels**, each worse than the last, and one you are not supposed to find
+- **40 levels**, each worse than the last, and one you are not supposed to find. Caves, halls, towers and cloisters, so you can be lost somewhere new every time.
 - **A boss on every level.** Hurt one badly enough and it turns red, speeds up and stops being polite.
 - **20 kinds of monster** between you and them
 - **7 weapons**, 3 of them only in hidden rooms
 - **3 hidden rooms on every level.** Some walls are not quite in line.
+- **A map** that draws itself as you explore
+- **3 difficulties:** Merciful, Normal and Wicked
+- **Music that listens.** It builds up when things get close and calms down when they are dead.
 - Changeable controls, and your progress is saved
 
 ![The locals](screenshots/monsters.png)
@@ -29,6 +32,8 @@ https://github.com/user-attachments/assets/8af0f896-0de3-4e2f-bdda-dbb9bbabcd7c
 |---|---|
 | ![A keeper in a rage](screenshots/raging.png) | ![The Organ Colossus](screenshots/organ-colossus.png) |
 | ![The Rose Lens](screenshots/rose-lens.png) | ![The Drowned Bell](screenshots/drowned-bell.png) |
+
+![The map](screenshots/map.png)
 
 ## Controls
 
@@ -40,6 +45,7 @@ https://github.com/user-attachments/assets/8af0f896-0de3-4e2f-bdda-dbb9bbabcd7c
 | Open doors | E or Space |
 | Run | Shift |
 | Weapons | 1 to 7 |
+| Map | Tab |
 | Menu | Esc |
 
 All of them, except Esc, can be changed under **Controls**.
@@ -77,6 +83,6 @@ BloodAbbey is free. If you enjoy it, you can [buy me a coffee on Ko-fi](https://
 
 Copyright (c) 2026 RipleysTheDev.
 
-BloodAbbey is open source under the [MIT licence](LICENSE.txt): use it, change it, share it, even sell it, as long as you keep the copyright notice. That covers the code, the monster scripts, art, music and levels, and also the 1.2 download, which still has the older licence file inside.
+BloodAbbey is open source under the [MIT licence](LICENSE.txt): use it, change it, share it, even sell it, as long as you keep the copyright notice. That covers the code, the monster scripts, art, music and levels. It also covers the older downloads, which have an earlier licence file inside.
 
 Parts of Blood's runtime are included under their own licences, found in [third-party](third-party/).

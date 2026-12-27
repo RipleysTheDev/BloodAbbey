@@ -1,30 +1,5 @@
 namespace bloodabbey
 
-// Everything a walker can reach. Lifts count as steps between their two ends.
-fn reachable(l: Level, sealed: bool, gate: bool) -> Vec<bool> {
-    let seen: Vec<bool> = Vec.filled<bool>(MAP_W * MAP_H, false)
-    let todo: Vec<u64> = []
-    for s in l.spawns { if s.mark == 'P' { todo.push(s.y.to_u64() * MAP_W + s.x.to_u64()) } }
-    seen[todo[0]] = true
-    let i: u64 = 0
-    while i < todo.len() {
-        let at = todo[i]
-        i += 1
-        let c = l.cells[at]
-        for step in 0..4 {
-            let n = match step { 0 => at + 1, 1 => at - 1, 2 => at + MAP_W, _ => at - MAP_W }
-            let o = l.cells[n]
-            if seen[n] || o.kind == .Wall || (o.kind == .Locked && !sealed) || (o.kind == .Gate && !gate) { continue }
-            let from = if c.kind == .Lift { c.high } else { c.floor }
-            let to = if o.kind == .Lift { o.low } else { o.floor }
-            if to - from > 0.27 { continue }
-            seen[n] = true
-            todo.push(n)
-        }
-    }
-    seen
-}
-
 test "every level can be finished on foot, in the right order" {
     for n in 0..LEVELS {
         let l = Level.load(n)

@@ -202,6 +202,8 @@ pub fn squeeze(l: Level, cam: Camera, b: Billboard) -> Billboard {
     r.size = std.num.min(r.size, left + right)
     r.x += ex * lean
     r.y += ey * lean
+    // It may have leaned into a low doorway.
+    r.size = std.num.min(r.size, l.at(r.x, r.y).ceil - r.z)
     r
 }
 

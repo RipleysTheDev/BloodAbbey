@@ -1,0 +1,123 @@
+namespace bloodabbey
+
+// Remembers what the player has seen: a few rays each step sweep the view, up to the first wall or shut door.
+fn Game.look(mut g: Game) {
+    let eye = g.z + EYE
+    g.seen[g.y.to_u64() * MAP_W + g.x.to_u64()] = true
+    for i in 0..6 {
+        g.sweep = (g.sweep + 0.618034) % 1.0
+        let a = g.angle + (g.sweep - 0.5) * 1.5
+        let dx = a.cos() * 0.2
+        let dy = a.sin() * 0.2
+        let x = g.x
+        let y = g.y
+        for t in 0..120 {
+            x += dx
+            y += dy
+            let at = y.to_u64() * MAP_W + x.to_u64()
+            g.seen[at] = true
+            let c = g.level.cells[at]
+            if c.kind == .Wall || c.floor > eye || c.ceil < eye { break }
+        }
+    }
+}
+
+const MAP_CELL: u64 = 6
+const MAP_X: u64 = 90
+const MAP_Y: u64 = 32
+
+fn map_color(c: Cell) -> u32 {
+    let door = c.kind == .Door || c.kind == .Locked || c.kind == .Gate
+    // A hidden door that is shut gives nothing away.
+    if c.kind == .Wall || (door && c.wall != 5 && c.wall != 6 && c.wall != 8 && c.ceil <= c.floor) { return 0xFF8C7C74 }
+    match c.kind {
+        .Door => 0xFFE8A040,
+        .Locked => 0xFF50E0D0,
+        .Gate => 0xFFD02830,
+        .Exit => 0xFFFFFFFF,
+        .Blood => 0xFF7A1018,
+        .Lift => 0xFF8A6A30,
+        _ => lamp_scale(0xFF5C4448, (130.0 + std.num.clamp(c.floor, 0.0, 1.2) * 100.0).to_u32()),
+    }
+}
+
+fn dot(mut s: Screen, x: f64, y: f64, size: u64, color: u32) {
+    fill_rect(mut s, MAP_X + (x * MAP_CELL.to_f64()).to_u64() - size / 2, MAP_Y + (y * MAP_CELL.to_f64()).to_u64() - size / 2, size, size, color)
+}
+
+/// The map over the darkened view: only what has been seen.
+fn Game.draw_map(g: Game, mut s: Screen) {
+    for i in 0..s.px.len() { s.px[i] = lamp_scale(s.px[i], 70) }
+    for i in 0..g.seen.len() {
+        if g.seen[i] { fill_rect(mut s, MAP_X + i % MAP_W * MAP_CELL, MAP_Y + i / MAP_W * MAP_CELL, MAP_CELL, MAP_CELL, map_color(g.level.cells[i])) }
+    }
+    for it in g.items { if it.mark == 'k' && g.seen[it.y.to_u64() * MAP_W + it.x.to_u64()] { dot(mut s, it.x, it.y, 4, 0xFF50E0D0) } }
+    for m in g.monsters { if m.full > 0.0 && m.mood != .Dead && g.boss_awake { dot(mut s, m.x, m.y, 6, 0xFFFF3028) } }
+    for i in 0u64..7 { dot(mut s, g.x + g.angle.cos() * i.to_f64() * 0.25, g.y + g.angle.sin() * i.to_f64() * 0.25, if i < 2 { 4 } else { 2 }, 0xFFFFF0A0) }
+    let keys: [(u64, str, u32); 4] = [(118, "DOOR", 0xFFE8A040), (176, "SEALED", 0xFF50E0D0), (246, "KEEPER GATE", 0xFFD02830), (346, "EXIT", 0xFFFFFFFF)]
+    for k in keys {
+        fill_rect(mut s, k.0, 265, 6, 6, k.2)
+        label(mut s, k.0.to_i64() + 10, 264, k.1, 0xFFE8DCC0, 1)
+    }
+}
+
+/// A red mark around the crosshair on the side a hit came from.
+fn Game.draw_blame(g: Game, mut s: Screen) {
+    if g.pain <= 0.0 || !g.blamed { return }
+    let side = g.blame - g.angle
+    for i in 0u64..90 {
+        let a = side + ((i % 30).to_f64() - 14.5) * 0.026
+        let r = 62.0 + (i / 30).to_f64() * 2.0
+        fill_rect(mut s, (240.0 + a.sin() * r).to_u64(), (151.0 - a.cos() * r).to_u64(), 3, 3, 0xFFFF3020)
+    }
+}
+
+test "the map fills in as the player looks around, and never shows a hidden room" {
+    let g = Game.start(0)
+    let s = Screen.new()
+    let count: u64 = 0
+    for t in 0..400 { g.step(Input { turn: 0.02 }, 0.02) }
+    for i in 0..g.seen.len() {
+        if g.seen[i] {
+            count += 1
+            assert g.level.cells[i].high != 7.0
+        }
+    }
+    // The first room and its walls, not the whole abbey.
+    assert count > 40 && count < 400
+    g.draw_map(mut s)
+    // Shut hidden doors look like the wall around them.
+    let hidden: u64 = 0
+    for c in g.level.cells {
+        if c.kind == .Door && c.wall != 5 {
+            hidden += 1
+            assert map_color(c) == map_color(terrain('#'))
+        }
+    }
+    assert hidden == 3
+}
+
+test "hits point back at their source, and difficulty changes what they cost" {
+    let left: [f64; 3] = [0.0, 0.0, 0.0]
+    for d in 0..3 {
+        let g = Game.start(0)
+        g.hard = harshness(d.to_u8())
+        g.hurt_from(10.0, g.x, g.y - 3.0)
+        assert g.blamed && (g.blame + 1.5707963).abs() < 0.001
+        left[d] = g.health
+    }
+    assert left[0] > left[1] && left[1] == 90.0 && left[2] < left[1]
+}
+
+test "a hit from the right is marked on the right" {
+    let g = Game.start(0)
+    g.angle = 0.0
+    // With y growing downwards, looking along x has greater y on the right.
+    g.hurt_from(10.0, g.x, g.y + 3.0)
+    let s = Screen.new()
+    g.draw_blame(mut s)
+    let right: u64 = 0
+    let other: u64 = 0
+    for i in 0..s.px.len() { if s.px[i] == 0xFFFF3020 { if i % VIEW_W > 280 { right += 1 } else { other += 1 } } }
+    assert right > 30 && other == 0
+}

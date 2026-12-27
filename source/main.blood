@@ -23,7 +23,8 @@ fn load_settings() -> Settings needs { Win } {
     let size = SETTINGS_SIZE.to_u32()
     // 8 accepts binary values only.
     let found = Win.read_setting(USER_KEYS, c"Software\\BloodAbbey", c"settings", 8, 0, mut s, mut size) == 0
-    if found && size == SETTINGS_SIZE.to_u32() && s.valid() { s } else { Settings.new() }
+    if found && size == OLD_SETTINGS_SIZE.to_u32() { s = s.upgraded() } else if size != SETTINGS_SIZE.to_u32() { return Settings.new() }
+    if found && s.valid() { s } else { Settings.new() }
 }
 
 fn save_settings(s: Settings) needs { Win } {
@@ -49,6 +50,29 @@ fn feed(mut m: Mixer, mut samples: [i16], device: u64, headers: u64) needs { Win
     }
 }
 
+// Puts the finished picture on the window.
+fn show(hwnd: u64, s: Screen, info: BitmapInfo) needs { Win } {
+    let r = Rect { left: 0, top: 0, right: 0, bottom: 0 }
+    Win.client_rect(hwnd, mut r)
+    let dc = Win.get_dc(hwnd)
+    // Largest 16:10 picture that fits, with black bars around it.
+    let w = std.num.min(r.right, r.bottom * 8 / 5)
+    let h = w * 5 / 8
+    let x = (r.right - w) / 2
+    let y = (r.bottom - h) / 2
+    Win.stretch_mode(dc, 3)
+    Win.blit(dc, x, y, w, h, 0, 0, VIEW_W.to_i32(), VIEW_H.to_i32(), s.px, info, 0, 0x00CC0020)
+    if x > 0 {
+        Win.fill(dc, 0, 0, x, r.bottom, 0x42)
+        Win.fill(dc, x + w, 0, x + 1, r.bottom, 0x42)
+    }
+    if y > 0 {
+        Win.fill(dc, 0, 0, r.right, y, 0x42)
+        Win.fill(dc, 0, y + h, r.right, y + 1, 0x42)
+    }
+    let _ = Win.release_dc(hwnd, dc)
+}
+
 fn play() -> u8 needs { Win } {
     Win.dpi_aware()
     Win.time_period(1)
@@ -56,6 +80,11 @@ fn play() -> u8 needs { Win } {
     Win.register_class(cls)
     let hwnd = Win.create_window(0, c"BloodAbbey", c"BloodAbbey", 0x10CF0000, 120, 60, 1296, 839, 0, 0, 0, 0)
     if hwnd == 0 { return 1 }
+    let s = Screen.new()
+    let info = BitmapInfo { size: 40, width: VIEW_W.to_i32(), height: 0 - VIEW_H.to_i32(), planes: 1, bits: 32, compression: 0, image_size: 0, xppm: 0, yppm: 0, used: 0, important: 0, colors: 0 }
+    // Drawing the monsters takes a moment.
+    center(mut s, 142, "WAKING THE ABBEY", 0xFFD02830, 2)
+    show(hwnd, s, info)
     let art = make_art()
     let mixer = Mixer.new()
     let samples: Vec<i16> = Vec.filled<i16>(BLOCK, 0)
@@ -75,8 +104,6 @@ fn play() -> u8 needs { Win } {
     }
     let g = Game.start(0)
     mixer.load_level(g.track(), g.boss_track())
-    let s = Screen.new()
-    let info = BitmapInfo { size: 40, width: VIEW_W.to_i32(), height: 0 - VIEW_H.to_i32(), planes: 1, bits: 32, compression: 0, image_size: 0, xppm: 0, yppm: 0, used: 0, important: 0, colors: 0 }
     let msg = Msg { hwnd: 0, message: 0, pad: 0, wparam: 0, lparam: 0, time: 0, x: 0, y: 0, extra: 0 }
     let captured = false
     let set = load_settings()
@@ -84,6 +111,7 @@ fn play() -> u8 needs { Win } {
     let kept = load_progress()
     menu.saved = kept.stage()
     let was_won = false
+    let map_held = false
     let full: u8 = 0
     // Menu keys that were already down, so each press counts once.
     let watched: [i32; 7] = [38, 40, 37, 39, 13, 27, 1]
@@ -177,12 +205,16 @@ fn play() -> u8 needs { Win } {
             inp.open = acts(set, 7)
             inp.run = acts(set, 8) != (set.data[ALWAYS_RUN] == 1)
             for w in 0..7 { if acts(set, 9 + w) { inp.weapon = w + 1 } }
+            let map = acts(set, MAP_KEY) && !down(18)
+            if map && !map_held { g.map = !g.map }
+            map_held = map
             if hit[4] && g.phase != .Playing {
                 let fresh = if g.phase == .Won { g.next() } else { g.retry() }
                 g = move fresh
                 mixer.load_level(g.track(), g.boss_track())
             }
         }
+        g.hard = harshness(set.data[DIFFICULTY])
         if !menu.open { g.step(inp, dt) }
         // The way on is saved the moment a level is won.
         let won = g.phase == .Won
@@ -193,27 +225,17 @@ fn play() -> u8 needs { Win } {
         for i in 0..g.sounds.len() { mixer.play(g.sounds[i].0, g.sounds[i].1) }
         g.sounds.clear()
         mixer.set_boss(g.boss_fight())
+        mixer.heat = g.danger().to_f32()
+        mixer.rage = g.keeper_rages()
+        mixer.dull = if menu.open && menu.started { 0.9 } else { g.dread().to_f32() }
         if audible { feed(mut mixer, mut samples, device, memory) }
         if menu.open && !menu.started { menu.backdrop(mut s, art, g.level) } else { g.draw(mut s, art) }
-        if menu.open { menu.draw(set, mut s) }
+        if menu.open { menu.draw(set, mut s) } else if g.stage == 0 && g.time < 9.0 && !g.map {
+            let k = set.key(MAP_KEY, if set.key(MAP_KEY, 0) != 0 { 0 } else { 1 })
+            if k != 0 { center(mut s, 62, "${key_name(k)} SHOWS THE MAP", MENU_BONE, 1) }
+        }
         s.brighten(set.data[BRIGHT])
-        let dc = Win.get_dc(hwnd)
-        // Largest 16:10 picture that fits, with black bars around it.
-        let w = std.num.min(r.right, r.bottom * 8 / 5)
-        let h = w * 5 / 8
-        let x = (r.right - w) / 2
-        let y = (r.bottom - h) / 2
-        Win.stretch_mode(dc, 3)
-        Win.blit(dc, x, y, w, h, 0, 0, VIEW_W.to_i32(), VIEW_H.to_i32(), s.px, info, 0, 0x00CC0020)
-        if x > 0 {
-            Win.fill(dc, 0, 0, x, r.bottom, 0x42)
-            Win.fill(dc, x + w, 0, x + 1, r.bottom, 0x42)
-        }
-        if y > 0 {
-            Win.fill(dc, 0, 0, r.right, y, 0x42)
-            Win.fill(dc, 0, y + h, r.right, y + 1, 0x42)
-        }
-        Win.release_dc(hwnd, dc)
+        show(hwnd, s, info)
         let spent = (std.perf.now_ns() - now) / 1000000
         if spent < 15 { Win.sleep((15 - spent).to_u32()) }
     }
