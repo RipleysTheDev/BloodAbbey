@@ -62,6 +62,8 @@ blood build bloodabbey.main --opt=z --lto=full -o BloodAbbey.exe
 
 `blood test --release` runs the tests.
 
+The monsters were sculpted with a few small Python scripts, found in [monsters](monsters/). They write `source/art.blood`, which is already in the repo, so you only need them to make the monsters uglier: change a body and run `python monsters/flesh.py`. The game itself is all Blood.
+
 ## If it will not start
 
 - The game is not signed, so Windows may say it does not know it.

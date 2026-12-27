@@ -1,0 +1,4201 @@
+namespace bloodabbey
+
+// Procedural pixel art for BloodAbbey. Shapes are compact byte scripts run by `draw`, so the exe stays small.
+
+/// `tag` holds the script row that painted each pixel; it is empty once a drawing is done.
+pub struct Image { pub w: u64, pub h: u64, pub px: Vec<u32>, tag: Vec<u16>, row: u16, top: i64, bottom: i64, left: i64, right: i64 }
+
+pub struct Art {
+    pub walls: Vec<Image>,
+    pub flats: Vec<Image>,
+    pub sprites: Vec<Image>,
+    pub guns: Vec<Image>,
+}
+
+// Palette slots.
+priv const INK: u8 = 0
+priv const BARK: u8 = 1
+priv const BRIAR: u8 = 2
+priv const BONE: u8 = 3
+priv const MOSS: u8 = 4
+priv const GORE: u8 = 5
+priv const AMBER: u8 = 6
+priv const PALE: u8 = 7
+priv const ROBE: u8 = 8
+priv const OXBLOOD: u8 = 9
+priv const BRASS: u8 = 10
+priv const FLESH: u8 = 11
+priv const STONE: u8 = 12
+priv const BRONZE: u8 = 13
+priv const STEEL: u8 = 14
+priv const VERDIGRIS: u8 = 15
+priv const WOOD: u8 = 16
+priv const LEATHER: u8 = 17
+priv const TEAL: u8 = 18
+priv const GLASS: u8 = 19
+priv const WATER: u8 = 20
+priv const HOT: u8 = 21
+priv const CLOTH: u8 = 22
+priv const SMOKE: u8 = 23
+priv const DEEP: u8 = 24
+priv const SLATE: u8 = 25
+priv const DUSK: u8 = 26
+priv const WHITE: u8 = 27
+priv const ART_BASALT: u8 = 28
+priv const ART_CORAL: u8 = 29
+priv const ART_SEA: u8 = 30
+priv const ART_STORM: u8 = 31
+
+priv const PALETTE: [u32; 32] = [
+    0x120C12, 0x744A44, 0xA06C58, 0xD8CCA8, 0x587038, 0xB01C20, 0xFFA828, 0xFFF0B0, 0x706880, 0x8C2A2C,
+    0xD8A448, 0xC8968C, 0x858084, 0xA87840, 0x707884, 0x4E9080, 0x7C5438, 0x74402C, 0x38E0C8, 0x88A0C0,
+    0xB8D8FF, 0xE83828, 0x5C3C50, 0x6C5C64, 0x301418, 0x66707C, 0x3C434E, 0xFFFFF0,
+    0x443C44, 0xD07060, 0x8CA890, 0x80B8FF,
+]
+
+// Script operations. A row is `op + colour` and seven numbers; positions are pixels, radii quarter pixels.
+priv const BALL: u8 = 0 // centre x y, radius x y
+priv const DISC: u8 = 32 // the same, unlit
+priv const LIMB: u8 = 64 // x y radius, x y radius
+priv const PAIR: u8 = 96 // a limb and its mirror image
+priv const PIPE: u8 = 128 // centre x y, radius x y, thickness, start and end in 64ths of a turn
+priv const TURN: u8 = 160 // upright lathe: y left right, y left right, cloth folds
+priv const ROLL: u8 = 192 // lying lathe: x top bottom, x top bottom, cloth folds
+priv const OUTLINE: u8 = 224
+priv const BURST: u8 = 225 // centre x y, radius, rays, 1 for red
+priv const GLOW: u8 = 226 // centre x y, radius, strength in 64ths, colour
+priv const STAIN: u8 = 227 // colour, noise level in 100ths
+priv const FLAME: u8 = 228 // centre x, base y, height, half width
+priv const MOUTH: u8 = 229 // centre x y, radius x y
+priv const ART_PANES: u8 = 230 // the same; turns paint into leaded glass
+priv const ART_VEIL: u8 = 231 // the same; hangs strands of blood
+priv const ART_NEXT: u8 = 232 // ends a script
+// Limits the rows below to some frames: frame bits, sway in pixels (reversed in frame 1), lift in frame 0,
+// lift in frame 1, drop, 1 to mirror, shift. Negative numbers are stored as bytes.
+priv const ART_WHEN: u8 = 233
+
+// Frame bits: walk A, walk B, attack, hurt, dead.
+priv const ART_WALKA: u8 = 1
+priv const ART_WALKB: u8 = 2
+priv const ART_WALK: u8 = 3
+priv const ART_ATTACK: u8 = 4
+priv const ART_OPEN: u8 = 7
+priv const ART_HURT: u8 = 8
+priv const ART_REST: u8 = 10
+priv const ART_CALM: u8 = 11
+priv const ART_LIVE: u8 = 15
+priv const ART_DEAD: u8 = 16
+priv const ART_ANY: u8 = 31
+
+// Every drawing in the game, one row per brush stroke, separated by NEXT.
+priv const ART_SCRIPTS: [u8; 25712] = [
+    // Thornling
+    ART_WHEN, ART_LIVE, 2, 253, 0, 0, 0, 0,
+    LIMB + BARK, 26, 42, 17, 20, 51, 14, 0,
+    LIMB + BARK, 20, 51, 14, 23, 60, 9, 0,
+    LIMB + BARK, 23, 60, 8, 16, 61, 4, 0,
+    ART_WHEN, ART_LIVE, 2, 0, 253, 0, 1, 0,
+    LIMB + BARK, 26, 42, 17, 20, 51, 14, 0,
+    LIMB + BARK, 20, 51, 14, 23, 60, 9, 0,
+    LIMB + BARK, 23, 60, 8, 16, 61, 4, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    PAIR + BONE, 20, 24, 7, 10, 18, 0, 0,
+    PAIR + BONE, 24, 19, 7, 17, 9, 0, 0,
+    LIMB + BONE, 31, 17, 7, 28, 5, 0, 0,
+    LIMB + BONE, 36, 17, 6, 39, 7, 0, 0,
+    BALL + BARK, 32, 31, 64, 58, 0, 0, 0,
+    PIPE + BRIAR, 32, 24, 56, 24, 5, 34, 63,
+    PIPE + BRIAR, 30, 32, 60, 36, 4, 36, 60,
+    PIPE + BRIAR, 32, 36, 56, 34, 5, 2, 30,
+    PIPE + BRIAR, 35, 30, 48, 54, 4, 12, 29,
+    BALL + MOSS, 21, 25, 15, 11, 0, 0, 0,
+    BALL + MOSS, 43, 39, 13, 10, 0, 0, 0,
+    BALL + MOSS, 39, 20, 12, 9, 0, 0, 0,
+    ART_WHEN, ART_CALM, 0, 0, 253, 0, 0, 0,
+    LIMB + BRIAR, 20, 29, 17, 11, 40, 11, 0,
+    LIMB + BRIAR, 11, 40, 11, 13, 50, 8, 0,
+    LIMB + BONE, 10, 40, 6, 4, 36, 0, 0,
+    LIMB + BONE, 12, 50, 6, 8, 58, 0, 0,
+    LIMB + BONE, 13, 50, 6, 13, 59, 0, 0,
+    LIMB + BONE, 14, 50, 6, 18, 57, 0, 0,
+    ART_WHEN, ART_CALM, 0, 253, 0, 0, 1, 0,
+    LIMB + BRIAR, 20, 29, 17, 11, 40, 11, 0,
+    LIMB + BRIAR, 11, 40, 11, 13, 50, 8, 0,
+    LIMB + BONE, 10, 40, 6, 4, 36, 0, 0,
+    LIMB + BONE, 12, 50, 6, 8, 58, 0, 0,
+    LIMB + BONE, 13, 50, 6, 13, 59, 0, 0,
+    LIMB + BONE, 14, 50, 6, 18, 57, 0, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    LIMB + BRIAR, 20, 29, 17, 9, 25, 11, 0,
+    LIMB + BRIAR, 9, 25, 11, 10, 13, 8, 0,
+    LIMB + BONE, 8, 25, 6, 2, 29, 0, 0,
+    LIMB + BONE, 9, 13, 6, 4, 5, 0, 0,
+    LIMB + BONE, 10, 13, 6, 10, 3, 0, 0,
+    LIMB + BONE, 11, 13, 6, 16, 5, 0, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 1, 0,
+    LIMB + BRIAR, 20, 29, 17, 9, 25, 11, 0,
+    LIMB + BRIAR, 9, 25, 11, 10, 13, 8, 0,
+    LIMB + BONE, 8, 25, 6, 2, 29, 0, 0,
+    LIMB + BONE, 9, 13, 6, 4, 5, 0, 0,
+    LIMB + BONE, 10, 13, 6, 10, 3, 0, 0,
+    LIMB + BONE, 11, 13, 6, 16, 5, 0, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    DISC + INK, 32, 35, 38, 32, 0, 0, 0,
+    ART_WHEN, ART_OPEN, 0, 0, 0, 0, 0, 0,
+    DISC + AMBER, 27, 33, 12, 9, 0, 0, 0,
+    DISC + AMBER, 37, 33, 12, 9, 0, 0, 0,
+    DISC + WHITE, 27, 33, 6, 6, 0, 0, 0,
+    DISC + WHITE, 37, 33, 6, 6, 0, 0, 0,
+    PAIR + INK, 23, 29, 1, 29, 31, 1, 0,
+    ART_WHEN, ART_HURT, 0, 0, 0, 0, 0, 0,
+    PAIR + HOT, 24, 32, 1, 29, 34, 1, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    DISC + GORE, 32, 39, 24, 14, 0, 0, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 4, 0, 0,
+    PAIR + BONE, 30, 37, 1, 30, 39, 0, 0,
+    PAIR + BONE, 27, 37, 1, 27, 38, 0, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    PAIR + BONE, 30, 37, 1, 30, 39, 0, 0,
+    PAIR + BONE, 27, 37, 1, 27, 38, 0, 0,
+    ART_WHEN, ART_DEAD, 0, 0, 0, 0, 0, 0,
+    BALL + BARK, 31, 56, 68, 26, 0, 0, 0,
+    LIMB + BRIAR, 8, 60, 9, 26, 52, 11, 0,
+    LIMB + BRIAR, 24, 58, 10, 44, 49, 7, 0,
+    LIMB + BRIAR, 38, 60, 11, 57, 58, 6, 0,
+    LIMB + BONE, 18, 53, 7, 15, 45, 0, 0,
+    LIMB + BONE, 29, 52, 7, 31, 43, 0, 0,
+    LIMB + BONE, 45, 50, 7, 52, 44, 0, 0,
+    BALL + MOSS, 21, 57, 13, 8, 0, 0, 0,
+    BALL + MOSS, 49, 54, 12, 8, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    DISC + INK, 34, 57, 24, 15, 0, 0, 0,
+    LIMB + AMBER, 31, 56, 0, 33, 57, 0, 0,
+    LIMB + AMBER, 36, 57, 0, 38, 56, 0, 0,
+    DISC + GORE, 22, 62, 40, 6, 0, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Lamprey Monk
+    ART_WHEN, ART_LIVE, 0, 253, 0, 0, 0, 0,
+    BALL + FLESH, 26, 61, 17, 9, 0, 0, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 253, 0, 1, 0,
+    BALL + FLESH, 26, 61, 17, 9, 0, 0, 0,
+    ART_WHEN, ART_LIVE, 2, 0, 0, 0, 0, 0,
+    TURN + ROBE, 43, 21, 43, 52, 17, 47, 9,
+    TURN + ROBE, 52, 17, 47, 60, 13, 51, 9,
+    PAIR + OXBLOOD, 27, 43, 8, 26, 53, 9, 0,
+    PAIR + BRASS, 26, 55, 9, 26, 56, 9, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    TURN + ROBE, 3, 30, 34, 6, 26, 38, 6,
+    TURN + ROBE, 6, 26, 38, 11, 22, 42, 6,
+    TURN + ROBE, 11, 22, 42, 24, 22, 42, 6,
+    TURN + ROBE, 24, 22, 42, 28, 17, 47, 9,
+    TURN + ROBE, 28, 17, 47, 33, 16, 48, 9,
+    TURN + ROBE, 33, 16, 48, 43, 21, 43, 9,
+    PAIR + OXBLOOD, 23, 28, 8, 27, 42, 8, 0,
+    LIMB + BONE, 21, 43, 4, 43, 43, 4, 0,
+    BALL + BRASS, 24, 30, 5, 5, 0, 0, 0,
+    BALL + BRASS, 26, 33, 5, 5, 0, 0, 0,
+    BALL + BRASS, 29, 36, 5, 5, 0, 0, 0,
+    BALL + BRASS, 40, 30, 5, 5, 0, 0, 0,
+    BALL + BRASS, 38, 33, 5, 5, 0, 0, 0,
+    BALL + BRASS, 35, 36, 5, 5, 0, 0, 0,
+    BALL + BONE, 32, 38, 12, 12, 0, 0, 0,
+    LIMB + BONE, 32, 40, 6, 32, 41, 5, 0,
+    DISC + INK, 31, 38, 3, 4, 0, 0, 0,
+    DISC + INK, 34, 38, 3, 4, 0, 0, 0,
+    LIMB + BONE, 38, 44, 3, 40, 53, 2, 0,
+    LIMB + BONE, 25, 44, 3, 24, 51, 2, 0,
+    ART_WHEN, ART_CALM, 0, 0, 0, 0, 0, 0,
+    PAIR + ROBE, 19, 31, 17, 15, 41, 17, 0,
+    PAIR + ROBE, 15, 41, 17, 23, 47, 15, 0,
+    PAIR + FLESH, 27, 48, 9, 30, 50, 4, 0,
+    PAIR + FLESH, 27, 48, 5, 28, 54, 2, 0,
+    PAIR + FLESH, 29, 48, 5, 31, 54, 2, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    PAIR + ROBE, 19, 31, 17, 11, 30, 16, 0,
+    PAIR + ROBE, 11, 30, 16, 8, 22, 20, 0,
+    PAIR + FLESH, 8, 17, 9, 8, 15, 9, 0,
+    PAIR + FLESH, 7, 15, 5, 3, 8, 2, 0,
+    PAIR + FLESH, 9, 15, 5, 13, 8, 2, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    PIPE + BRASS, 32, 16, 42, 46, 3, 0, 64,
+    BALL + GORE, 32, 4, 7, 7, 0, 0, 0,
+    DISC + INK, 32, 16, 38, 42, 0, 0, 0,
+    MOUTH, 32, 17, 33, 35, 0, 0, 0,
+    LIMB + GORE, 29, 25, 3, 28, 34, 1, 0,
+    LIMB + GORE, 35, 25, 3, 36, 31, 1, 0,
+    LIMB + GORE, 32, 26, 2, 32, 29, 1, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    MOUTH, 32, 17, 40, 44, 0, 0, 0,
+    BURST, 8, 7, 8, 5, 1, 0, 0,
+    BURST, 56, 7, 8, 5, 1, 0, 0,
+    ART_WHEN, ART_HURT, 0, 0, 0, 0, 0, 0,
+    DISC + INK, 32, 16, 38, 42, 0, 0, 0,
+    MOUTH, 32, 18, 30, 16, 0, 0, 0,
+    ART_WHEN, ART_DEAD, 0, 0, 0, 0, 0, 0,
+    ROLL + ROBE, 5, 58, 62, 15, 52, 62, 5,
+    ROLL + ROBE, 15, 52, 62, 44, 48, 62, 6,
+    ROLL + ROBE, 44, 48, 62, 54, 48, 62, 6,
+    ROLL + ROBE, 54, 48, 62, 60, 56, 62, 5,
+    LIMB + ROBE, 26, 54, 14, 14, 60, 12, 0,
+    LIMB + FLESH, 11, 61, 8, 5, 61, 3, 0,
+    LIMB + OXBLOOD, 30, 51, 7, 34, 61, 7, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    MOUTH, 48, 54, 30, 24, 0, 0, 0,
+    DISC + GORE, 34, 62, 60, 5, 0, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Bell Golem
+    ART_WHEN, ART_LIVE, 0, 253, 0, 0, 0, 0,
+    BALL + STONE, 23, 49, 23, 24, 0, 0, 0,
+    LIMB + STONE, 23, 54, 20, 22, 57, 21, 0,
+    LIMB + STONE, 18, 60, 11, 27, 60, 11, 0,
+    LIMB + INK, 19, 53, 0, 26, 54, 0, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 253, 0, 1, 0,
+    BALL + STONE, 23, 49, 23, 24, 0, 0, 0,
+    LIMB + STONE, 23, 54, 20, 22, 57, 21, 0,
+    LIMB + STONE, 18, 60, 11, 27, 60, 11, 0,
+    LIMB + INK, 19, 53, 0, 26, 54, 0, 0,
+    ART_WHEN, ART_LIVE, 4, 0, 0, 0, 0, 0,
+    LIMB + STEEL, 32, 44, 5, 32, 49, 5, 0,
+    BALL + STEEL, 32, 51, 15, 15, 0, 0, 0,
+    ART_WHEN, ART_CALM, 0, 0, 253, 0, 0, 0,
+    LIMB + BONE, 10, 18, 7, 4, 9, 0, 0,
+    LIMB + BONE, 15, 15, 7, 12, 5, 0, 0,
+    LIMB + STONE, 12, 26, 18, 7, 35, 14, 0,
+    LIMB + AMBER, 11, 27, 1, 7, 31, 0, 0,
+    LIMB + AMBER, 7, 31, 0, 9, 34, 0, 0,
+    BALL + BRONZE, 14, 20, 29, 23, 0, 0, 0,
+    PIPE + BRASS, 14, 21, 27, 20, 4, 2, 30,
+    BALL + BRASS, 13, 18, 7, 7, 0, 0, 0,
+    LIMB + BRONZE, 8, 35, 17, 8, 40, 19, 0,
+    LIMB + BRASS, 4, 35, 4, 12, 35, 4, 0,
+    LIMB + BRASS, 4, 41, 4, 13, 41, 4, 0,
+    BALL + STONE, 9, 46, 30, 22, 0, 0, 0,
+    LIMB + STONE, 14, 45, 7, 15, 51, 6, 0,
+    LIMB + STONE, 3, 49, 8, 4, 54, 7, 0,
+    LIMB + STONE, 7, 50, 8, 8, 56, 7, 0,
+    LIMB + STONE, 11, 50, 8, 12, 55, 7, 0,
+    ART_WHEN, ART_CALM, 0, 253, 0, 0, 1, 0,
+    LIMB + BONE, 10, 18, 7, 4, 9, 0, 0,
+    LIMB + BONE, 15, 15, 7, 12, 5, 0, 0,
+    LIMB + STONE, 12, 26, 18, 7, 35, 14, 0,
+    LIMB + AMBER, 11, 27, 1, 7, 31, 0, 0,
+    LIMB + AMBER, 7, 31, 0, 9, 34, 0, 0,
+    BALL + BRONZE, 14, 20, 29, 23, 0, 0, 0,
+    PIPE + BRASS, 14, 21, 27, 20, 4, 2, 30,
+    BALL + BRASS, 13, 18, 7, 7, 0, 0, 0,
+    LIMB + BRONZE, 8, 35, 17, 8, 40, 19, 0,
+    LIMB + BRASS, 4, 35, 4, 12, 35, 4, 0,
+    LIMB + BRASS, 4, 41, 4, 13, 41, 4, 0,
+    BALL + STONE, 9, 46, 30, 22, 0, 0, 0,
+    LIMB + STONE, 14, 45, 7, 15, 51, 6, 0,
+    LIMB + STONE, 3, 49, 8, 4, 54, 7, 0,
+    LIMB + STONE, 7, 50, 8, 8, 56, 7, 0,
+    LIMB + STONE, 11, 50, 8, 12, 55, 7, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    LIMB + BONE, 18, 18, 7, 20, 8, 0, 0,
+    LIMB + STONE, 12, 24, 18, 8, 17, 15, 0,
+    LIMB + AMBER, 13, 25, 1, 9, 22, 0, 0,
+    LIMB + AMBER, 9, 22, 0, 10, 18, 0, 0,
+    BALL + BRONZE, 14, 25, 29, 23, 0, 0, 0,
+    PIPE + BRASS, 14, 26, 27, 20, 4, 2, 30,
+    BALL + BRASS, 13, 23, 7, 7, 0, 0, 0,
+    LIMB + BRONZE, 9, 18, 18, 9, 14, 18, 0,
+    LIMB + BRASS, 5, 18, 4, 13, 18, 4, 0,
+    BALL + STONE, 9, 9, 30, 24, 0, 0, 0,
+    LIMB + STONE, 3, 9, 8, 4, 4, 7, 0,
+    LIMB + STONE, 8, 8, 8, 8, 3, 7, 0,
+    LIMB + STONE, 13, 9, 8, 13, 4, 7, 0,
+    LIMB + STONE, 15, 13, 7, 11, 11, 6, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 1, 0,
+    LIMB + BONE, 18, 18, 7, 20, 8, 0, 0,
+    LIMB + STONE, 12, 24, 18, 8, 17, 15, 0,
+    LIMB + AMBER, 13, 25, 1, 9, 22, 0, 0,
+    LIMB + AMBER, 9, 22, 0, 10, 18, 0, 0,
+    BALL + BRONZE, 14, 25, 29, 23, 0, 0, 0,
+    PIPE + BRASS, 14, 26, 27, 20, 4, 2, 30,
+    BALL + BRASS, 13, 23, 7, 7, 0, 0, 0,
+    LIMB + BRONZE, 9, 18, 18, 9, 14, 18, 0,
+    LIMB + BRASS, 5, 18, 4, 13, 18, 4, 0,
+    BALL + STONE, 9, 9, 30, 24, 0, 0, 0,
+    LIMB + STONE, 3, 9, 8, 4, 4, 7, 0,
+    LIMB + STONE, 8, 8, 8, 8, 3, 7, 0,
+    LIMB + STONE, 13, 9, 8, 13, 4, 7, 0,
+    LIMB + STONE, 15, 13, 7, 11, 11, 6, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    PIPE + BRASS, 32, 6, 20, 16, 6, 30, 66,
+    TURN + BRONZE, 7, 28, 36, 9, 23, 41, 0,
+    TURN + BRONZE, 9, 23, 41, 13, 20, 44, 0,
+    TURN + BRONZE, 13, 20, 44, 32, 17, 47, 0,
+    TURN + BRONZE, 32, 17, 47, 38, 13, 51, 0,
+    TURN + BRONZE, 38, 13, 51, 42, 9, 55, 0,
+    TURN + BRONZE, 42, 9, 55, 45, 9, 55, 0,
+    STAIN, VERDIGRIS, 54, 0, 0, 0, 0, 0,
+    TURN + BRASS, 14, 19, 45, 15, 19, 45, 0,
+    TURN + BRASS, 34, 15, 49, 35, 15, 49, 0,
+    TURN + BRASS, 43, 9, 55, 45, 9, 55, 0,
+    BALL + PALE, 12, 44, 5, 5, 0, 0, 0,
+    BALL + PALE, 17, 44, 5, 5, 0, 0, 0,
+    BALL + PALE, 22, 44, 5, 5, 0, 0, 0,
+    BALL + PALE, 27, 44, 5, 5, 0, 0, 0,
+    BALL + PALE, 37, 44, 5, 5, 0, 0, 0,
+    BALL + PALE, 42, 44, 5, 5, 0, 0, 0,
+    BALL + PALE, 47, 44, 5, 5, 0, 0, 0,
+    BALL + PALE, 52, 44, 5, 5, 0, 0, 0,
+    BALL + BRASS, 21, 15, 5, 5, 0, 0, 0,
+    BALL + BRASS, 26, 15, 5, 5, 0, 0, 0,
+    BALL + BRASS, 38, 15, 5, 5, 0, 0, 0,
+    BALL + BRASS, 43, 15, 5, 5, 0, 0, 0,
+    LIMB + INK, 19, 37, 1, 19, 41, 1, 0,
+    LIMB + INK, 17, 39, 1, 21, 39, 1, 0,
+    LIMB + INK, 24, 37, 1, 26, 41, 1, 0,
+    LIMB + INK, 26, 37, 1, 24, 41, 1, 0,
+    LIMB + INK, 40, 37, 1, 40, 41, 1, 0,
+    LIMB + INK, 38, 38, 1, 42, 38, 1, 0,
+    LIMB + INK, 45, 37, 1, 47, 39, 1, 0,
+    LIMB + INK, 47, 39, 1, 45, 41, 1, 0,
+    BALL + VERDIGRIS, 43, 26, 13, 14, 0, 0, 0,
+    DISC + INK, 42, 26, 3, 4, 0, 0, 0,
+    DISC + INK, 45, 26, 3, 4, 0, 0, 0,
+    LIMB + INK, 42, 28, 1, 45, 28, 1, 0,
+    PIPE + STEEL, 32, 37, 58, 26, 3, 34, 48,
+    PIPE + STEEL, 32, 37, 58, 26, 3, 48, 62,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + DEEP, 40, 10, 3, 34, 24, 7, 0,
+    LIMB + DEEP, 34, 24, 7, 31, 43, 3, 0,
+    LIMB + AMBER, 40, 11, 0, 36, 16, 1, 0,
+    LIMB + AMBER, 36, 16, 1, 38, 20, 1, 0,
+    LIMB + AMBER, 34, 29, 1, 30, 34, 1, 0,
+    LIMB + AMBER, 30, 34, 1, 33, 39, 0, 0,
+    LIMB + AMBER, 33, 39, 0, 30, 43, 0, 0,
+    DISC + INK, 33, 24, 27, 20, 0, 0, 0,
+    ART_WHEN, ART_OPEN, 0, 0, 0, 0, 0, 0,
+    DISC + AMBER, 33, 24, 20, 13, 0, 0, 0,
+    DISC + WHITE, 33, 24, 9, 9, 0, 0, 0,
+    GLOW, 33, 24, 13, 22, AMBER, 0, 0,
+    ART_WHEN, ART_HURT, 0, 0, 0, 0, 0, 0,
+    LIMB + HOT, 28, 23, 1, 38, 25, 1, 0,
+    ART_WHEN, ART_DEAD, 0, 0, 0, 0, 0, 0,
+    PIPE + BRASS, 11, 53, 13, 15, 5, 16, 50,
+    ROLL + BRONZE, 12, 48, 58, 15, 43, 61, 0,
+    ROLL + BRONZE, 15, 43, 61, 33, 40, 62, 0,
+    ROLL + BRONZE, 33, 40, 62, 43, 34, 62, 0,
+    ROLL + BRASS, 43, 33, 62, 46, 33, 62, 0,
+    STAIN, VERDIGRIS, 52, 0, 0, 0, 0, 0,
+    DISC + DEEP, 46, 48, 13, 52, 0, 0, 0,
+    BALL + STONE, 51, 57, 25, 23, 0, 0, 0,
+    BALL + STONE, 59, 60, 16, 14, 0, 0, 0,
+    BALL + STONE, 6, 60, 19, 14, 0, 0, 0,
+    BALL + STONE, 19, 61, 14, 9, 0, 0, 0,
+    LIMB + DEEP, 18, 46, 3, 23, 51, 5, 0,
+    LIMB + DEEP, 23, 51, 5, 28, 47, 5, 0,
+    LIMB + DEEP, 28, 47, 5, 37, 56, 2, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Moonless pickups and shots
+    BURST, 32, 32, 26, 4, 1, 0, 0,
+    BURST, 32, 32, 9, 5, 0, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    BALL + SMOKE, 24, 26, 26, 24, 0, 0, 0,
+    BALL + SMOKE, 41, 25, 24, 22, 0, 0, 0,
+    BALL + SMOKE, 22, 37, 22, 24, 0, 0, 0,
+    BALL + SMOKE, 39, 40, 28, 24, 0, 0, 0,
+    BALL + SMOKE, 32, 20, 18, 18, 0, 0, 0,
+    BURST, 32, 32, 16, 7, 0, 0, 0,
+    LIMB + AMBER, 16, 18, 0, 13, 15, 0, 0,
+    LIMB + AMBER, 49, 17, 0, 52, 13, 0, 0,
+    LIMB + AMBER, 50, 45, 0, 53, 49, 0, 0,
+    LIMB + AMBER, 14, 45, 0, 10, 47, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + WOOD, 32, 32, 10, 32, 36, 10, 0,
+    TURN + GLASS, 37, 29, 35, 43, 29, 35, 0,
+    TURN + GLASS, 43, 29, 35, 47, 23, 41, 0,
+    BALL + WATER, 32, 53, 46, 38, 0, 0, 0,
+    LIMB + BRASS, 28, 39, 4, 36, 39, 4, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    DISC + STEEL, 32, 54, 25, 25, 0, 0, 0,
+    DISC + WHITE, 32, 54, 19, 19, 0, 0, 0,
+    DISC + STEEL, 34, 53, 16, 16, 0, 0, 0,
+    LIMB + WHITE, 24, 52, 1, 26, 47, 1, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + STEEL, 19, 42, 5, 27, 61, 1, 0,
+    LIMB + GLASS, 17, 41, 4, 21, 41, 4, 0,
+    LIMB + STEEL, 45, 42, 5, 37, 61, 1, 0,
+    LIMB + GLASS, 43, 41, 4, 47, 41, 4, 0,
+    LIMB + STEEL, 25, 42, 5, 29, 61, 1, 0,
+    LIMB + GLASS, 23, 41, 4, 27, 41, 4, 0,
+    LIMB + STEEL, 39, 42, 5, 35, 61, 1, 0,
+    LIMB + GLASS, 37, 41, 4, 41, 41, 4, 0,
+    LIMB + STEEL, 32, 42, 5, 32, 61, 1, 0,
+    LIMB + GLASS, 30, 41, 4, 34, 41, 4, 0,
+    LIMB + GORE, 24, 52, 7, 40, 52, 7, 0,
+    LIMB + GORE, 39, 53, 4, 46, 58, 2, 0,
+    LIMB + GORE, 39, 53, 4, 43, 61, 2, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    TURN + BRONZE, 41, 22, 40, 62, 22, 40, 0,
+    TURN + OXBLOOD, 46, 22, 40, 57, 22, 40, 0,
+    TURN + BRASS, 38, 21, 41, 41, 21, 41, 0,
+    DISC + BRASS, 31, 37, 40, 9, 0, 0, 0,
+    DISC + BRONZE, 31, 37, 28, 5, 0, 0, 0,
+    BALL + BONE, 26, 51, 8, 9, 0, 0, 0,
+    BALL + BONE, 31, 51, 8, 9, 0, 0, 0,
+    BALL + BONE, 36, 51, 8, 9, 0, 0, 0,
+    BALL + STEEL, 46, 60, 13, 13, 0, 0, 0,
+    BALL + STEEL, 53, 60, 11, 11, 0, 0, 0,
+    BALL + STEEL, 50, 55, 11, 11, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    ROLL + WOOD, 3, 49, 61, 8, 49, 61, 0,
+    ROLL + WOOD, 8, 49, 61, 20, 51, 57, 0,
+    PIPE + BRASS, 27, 56, 28, 20, 6, 0, 64,
+    ROLL + BRASS, 18, 50, 56, 36, 50, 56, 0,
+    ROLL + BRASS, 36, 50, 56, 46, 47, 59, 0,
+    ROLL + BRASS, 46, 47, 59, 53, 41, 62, 0,
+    ROLL + BRASS, 53, 41, 62, 57, 38, 62, 0,
+    LIMB + STEEL, 20, 49, 6, 24, 44, 5, 0,
+    ROLL + VERDIGRIS, 21, 49, 57, 23, 49, 57, 0,
+    ROLL + VERDIGRIS, 34, 49, 57, 36, 49, 57, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    DISC + PALE, 58, 50, 14, 48, 0, 0, 0,
+    DISC + DEEP, 58, 50, 9, 40, 0, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + BRONZE, 32, 40, 8, 32, 61, 6, 0,
+    PAIR + BRONZE, 32, 50, 6, 20, 61, 6, 0,
+    BALL + BRASS, 32, 47, 15, 11, 0, 0, 0,
+    TURN + BRONZE, 31, 17, 47, 35, 19, 45, 0,
+    TURN + BRONZE, 35, 19, 45, 41, 27, 37, 0,
+    STAIN, VERDIGRIS, 54, 0, 0, 0, 0, 0,
+    LIMB + BRASS, 17, 31, 5, 47, 31, 5, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    FLAME, 32, 31, 28, 13, 0, 0, 0,
+    GLOW, 32, 30, 17, 24, AMBER, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + BONE, 32, 26, 7, 32, 21, 0, 0,
+    PIPE + VERDIGRIS, 32, 36, 34, 34, 7, 0, 64,
+    LIMB + VERDIGRIS, 32, 45, 7, 32, 61, 7, 0,
+    LIMB + VERDIGRIS, 32, 54, 5, 39, 54, 5, 0,
+    LIMB + VERDIGRIS, 32, 60, 5, 42, 60, 5, 0,
+    LIMB + BRASS, 27, 46, 4, 37, 46, 4, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + TEAL, 32, 31, 0, 32, 38, 12, 0,
+    DISC + WHITE, 31, 37, 4, 4, 0, 0, 0,
+    GLOW, 32, 40, 24, 34, TEAL, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Drip Wisp
+    ART_WHEN, ART_LIVE, 0, 2, 254, 0, 0, 0,
+    LIMB + GORE, 32, 34, 46, 33, 11, 0, 0,
+    LIMB + GORE, 25, 42, 7, 24, 49, 2, 0,
+    LIMB + GORE, 38, 43, 7, 39, 53, 2, 0,
+    LIMB + GORE, 31, 45, 6, 31, 50, 2, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + DEEP, 32, 35, 30, 32, 24, 8, 0,
+    BALL + BONE, 32, 37, 25, 23, 0, 0, 0,
+    LIMB + BONE, 32, 41, 11, 32, 43, 9, 0,
+    PAIR + INK, 29, 37, 6, 29, 38, 6, 0,
+    PAIR + AMBER, 29, 38, 2, 29, 38, 2, 0,
+    LIMB + INK, 32, 40, 1, 32, 41, 1, 0,
+    LIMB + INK, 29, 43, 1, 35, 43, 1, 0,
+    LIMB + WHITE, 24, 29, 2, 26, 25, 0, 0,
+    ART_WHEN, ART_WALK, 0, 2, 254, 0, 0, 0,
+    FLAME, 32, 33, 14, 6, 0, 0, 0,
+    GLOW, 32, 30, 17, 40, AMBER, 0, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    PAIR + GORE, 22, 32, 12, 9, 22, 0, 0,
+    PAIR + GORE, 22, 38, 10, 10, 44, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    BURST, 32, 30, 15, 7, 0, 0, 0,
+    GLOW, 32, 30, 26, 40, AMBER, 0, 0,
+    ART_WHEN, ART_DEAD, 0, 0, 0, 0, 0, 0,
+    DISC + OXBLOOD, 32, 60, 80, 13, 0, 0, 0,
+    BALL + GORE, 30, 60, 60, 9, 0, 0, 0,
+    BALL + GORE, 51, 61, 12, 6, 0, 0, 0,
+    LIMB + BONE, 26, 57, 10, 38, 58, 10, 0,
+    LIMB + INK, 41, 57, 0, 43, 55, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + SMOKE, 44, 52, 1, 42, 47, 3, 0,
+    LIMB + SMOKE, 42, 47, 3, 45, 42, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Pew Crawler
+    ART_WHEN, ART_LIVE, 2, 254, 0, 0, 0, 0,
+    LIMB + WOOD, 12, 49, 8, 5, 54, 6, 0,
+    LIMB + WOOD, 5, 54, 6, 3, 62, 1, 0,
+    LIMB + WOOD, 20, 50, 8, 14, 54, 6, 0,
+    LIMB + WOOD, 14, 54, 6, 15, 62, 1, 0,
+    LIMB + WOOD, 28, 50, 8, 24, 55, 6, 0,
+    LIMB + WOOD, 24, 55, 6, 26, 62, 1, 0,
+    ART_WHEN, ART_LIVE, 2, 0, 254, 0, 1, 0,
+    LIMB + WOOD, 12, 49, 8, 5, 54, 6, 0,
+    LIMB + WOOD, 5, 54, 6, 3, 62, 1, 0,
+    LIMB + WOOD, 20, 50, 8, 14, 54, 6, 0,
+    LIMB + WOOD, 14, 54, 6, 15, 62, 1, 0,
+    LIMB + WOOD, 28, 50, 8, 24, 55, 6, 0,
+    LIMB + WOOD, 24, 55, 6, 26, 62, 1, 0,
+    ART_WHEN, ART_CALM, 0, 1, 255, 0, 0, 0,
+    ROLL + WOOD, 9, 27, 34, 26, 25, 34, 0,
+    ROLL + WOOD, 29, 29, 34, 38, 23, 34, 0,
+    ROLL + WOOD, 38, 23, 34, 55, 26, 34, 0,
+    LIMB + WOOD, 26, 28, 5, 28, 21, 0, 0,
+    LIMB + WOOD, 38, 26, 5, 36, 18, 0, 0,
+    ROLL + WOOD, 9, 35, 41, 55, 35, 41, 0,
+    ROLL + DEEP, 9, 42, 46, 55, 42, 46, 0,
+    ROLL + WOOD, 4, 46, 51, 60, 46, 51, 0,
+    PAIR + WOOD, 8, 24, 13, 8, 49, 13, 0,
+    PAIR + BRASS, 8, 22, 9, 8, 23, 9, 0,
+    LIMB + BRASS, 14, 38, 0, 50, 38, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    PAIR + BONE, 14, 41, 4, 15, 45, 0, 0,
+    PAIR + BONE, 20, 41, 4, 20, 46, 0, 0,
+    PAIR + BONE, 26, 41, 4, 27, 45, 0, 0,
+    PAIR + BONE, 31, 41, 4, 31, 46, 0, 0,
+    ART_WHEN, ART_WALK, 0, 1, 255, 0, 0, 0,
+    DISC + INK, 21, 33, 17, 14, 0, 0, 0,
+    DISC + INK, 43, 33, 17, 14, 0, 0, 0,
+    DISC + AMBER, 21, 33, 11, 9, 0, 0, 0,
+    DISC + AMBER, 43, 33, 11, 9, 0, 0, 0,
+    DISC + WHITE, 21, 33, 6, 6, 0, 0, 0,
+    DISC + WHITE, 43, 33, 6, 6, 0, 0, 0,
+    ART_WHEN, ART_HURT, 0, 0, 0, 0, 0, 0,
+    PAIR + HOT, 24, 32, 1, 29, 34, 1, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 249, 0, 0,
+    ROLL + WOOD, 9, 27, 34, 26, 25, 34, 0,
+    ROLL + WOOD, 29, 29, 34, 38, 23, 34, 0,
+    ROLL + WOOD, 38, 23, 34, 55, 26, 34, 0,
+    LIMB + WOOD, 26, 28, 5, 28, 21, 0, 0,
+    LIMB + WOOD, 38, 26, 5, 36, 18, 0, 0,
+    ROLL + WOOD, 9, 35, 41, 55, 35, 41, 0,
+    ROLL + DEEP, 9, 42, 46, 55, 42, 46, 0,
+    ROLL + WOOD, 4, 46, 51, 60, 46, 51, 0,
+    PAIR + WOOD, 8, 24, 13, 8, 49, 13, 0,
+    PAIR + BRASS, 8, 22, 9, 8, 23, 9, 0,
+    LIMB + BRASS, 14, 38, 0, 50, 38, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 242, 0, 254,
+    LIMB + WOOD, 12, 49, 8, 5, 54, 6, 0,
+    LIMB + WOOD, 5, 54, 6, 3, 62, 1, 0,
+    LIMB + WOOD, 20, 50, 8, 14, 54, 6, 0,
+    LIMB + WOOD, 14, 54, 6, 15, 62, 1, 0,
+    LIMB + WOOD, 28, 50, 8, 24, 55, 6, 0,
+    LIMB + WOOD, 24, 55, 6, 26, 62, 1, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 242, 1, 2,
+    LIMB + WOOD, 12, 49, 8, 5, 54, 6, 0,
+    LIMB + WOOD, 5, 54, 6, 3, 62, 1, 0,
+    LIMB + WOOD, 20, 50, 8, 14, 54, 6, 0,
+    LIMB + WOOD, 14, 54, 6, 15, 62, 1, 0,
+    LIMB + WOOD, 28, 50, 8, 24, 55, 6, 0,
+    LIMB + WOOD, 24, 55, 6, 26, 62, 1, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 249, 0, 0,
+    DISC + INK, 21, 33, 17, 14, 0, 0, 0,
+    DISC + INK, 43, 33, 17, 14, 0, 0, 0,
+    DISC + AMBER, 21, 33, 11, 9, 0, 0, 0,
+    DISC + AMBER, 43, 33, 11, 9, 0, 0, 0,
+    DISC + WHITE, 21, 33, 6, 6, 0, 0, 0,
+    DISC + WHITE, 43, 33, 6, 6, 0, 0, 0,
+    PAIR + BONE, 14, 41, 4, 15, 45, 0, 0,
+    PAIR + BONE, 20, 41, 4, 20, 46, 0, 0,
+    PAIR + BONE, 26, 41, 4, 27, 45, 0, 0,
+    PAIR + BONE, 31, 41, 4, 31, 46, 0, 0,
+    ART_WHEN, ART_DEAD, 0, 0, 0, 0, 0, 0,
+    LIMB + WOOD, 6, 60, 9, 26, 55, 9, 0,
+    LIMB + WOOD, 20, 61, 8, 44, 51, 10, 0,
+    LIMB + WOOD, 34, 59, 11, 59, 60, 8, 0,
+    LIMB + WOOD, 40, 57, 6, 55, 47, 0, 0,
+    LIMB + WOOD, 14, 57, 6, 8, 47, 0, 0,
+    LIMB + BRASS, 24, 58, 0, 42, 50, 0, 0,
+    LIMB + WOOD, 30, 61, 6, 29, 49, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    DISC + INK, 47, 59, 16, 12, 0, 0, 0,
+    DISC + HOT, 47, 59, 5, 5, 0, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Censer Acolyte
+    ART_WHEN, ART_LIVE, 0, 254, 0, 0, 0, 0,
+    BALL + LEATHER, 26, 61, 17, 9, 0, 0, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 254, 0, 0, 0,
+    BALL + LEATHER, 38, 61, 17, 9, 0, 0, 0,
+    ART_WHEN, ART_LIVE, 1, 0, 0, 0, 0, 0,
+    TURN + OXBLOOD, 38, 23, 41, 61, 16, 48, 8,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    TURN + OXBLOOD, 24, 21, 43, 38, 23, 41, 6,
+    TURN + BONE, 27, 28, 36, 54, 27, 37, 3,
+    LIMB + BRASS, 27, 53, 3, 37, 53, 3, 0,
+    PAIR + BRASS, 27, 29, 2, 27, 53, 2, 0,
+    LIMB + BRASS, 32, 34, 4, 32, 48, 4, 0,
+    LIMB + BRASS, 29, 38, 3, 35, 38, 3, 0,
+    BALL + GORE, 32, 38, 7, 7, 0, 0, 0,
+    PAIR + BRASS, 22, 38, 3, 17, 60, 3, 0,
+    PAIR + BRASS, 22, 30, 4, 25, 27, 4, 0,
+    BALL + CLOTH, 32, 15, 42, 50, 0, 0, 0,
+    LIMB + OXBLOOD, 22, 28, 15, 17, 42, 14, 0,
+    BALL + FLESH, 17, 46, 9, 10, 0, 0, 0,
+    ART_WHEN, ART_CALM, 0, 0, 0, 0, 0, 0,
+    LIMB + OXBLOOD, 42, 28, 15, 49, 35, 13, 0,
+    BALL + FLESH, 50, 34, 10, 9, 0, 0, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    LIMB + OXBLOOD, 42, 28, 15, 50, 21, 13, 0,
+    BALL + FLESH, 51, 18, 10, 9, 0, 0, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    PIPE + BRASS, 32, 16, 36, 46, 3, 0, 64,
+    PAIR + BONE, 26, 6, 6, 21, 0, 0, 0,
+    LIMB + BONE, 32, 5, 6, 32, 0, 0, 0,
+    BALL + BRASS, 32, 17, 27, 36, 0, 0, 0,
+    LIMB + BRONZE, 32, 9, 4, 32, 15, 2, 0,
+    PAIR + BRONZE, 26, 13, 3, 30, 14, 3, 0,
+    PAIR + GORE, 28, 19, 2, 28, 25, 1, 0,
+    LIMB + INK, 29, 24, 1, 35, 24, 1, 0,
+    PAIR + INK, 27, 16, 3, 30, 17, 3, 0,
+    LIMB + INK, 32, 19, 0, 32, 24, 0, 0,
+    ART_WHEN, ART_WALK, 0, 0, 0, 0, 0, 0,
+    PAIR + AMBER, 28, 16, 0, 29, 17, 0, 0,
+    ART_WHEN, ART_CALM, 3, 0, 0, 0, 0, 0,
+    LIMB + BONE, 50, 36, 0, 52, 46, 0, 0,
+    BALL + BRONZE, 52, 52, 27, 26, 0, 0, 0,
+    LIMB + BRASS, 46, 51, 3, 58, 51, 3, 0,
+    LIMB + AMBER, 49, 54, 2, 55, 54, 2, 0,
+    BALL + SMOKE, 55, 42, 10, 8, 0, 0, 0,
+    BALL + SMOKE, 58, 37, 8, 7, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    LIMB + BONE, 52, 16, 0, 56, 10, 0, 0,
+    BURST, 56, 9, 9, 6, 0, 0, 0,
+    BALL + BRONZE, 56, 9, 16, 15, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_DEAD, 0, 0, 0, 0, 0, 0,
+    ROLL + OXBLOOD, 6, 57, 62, 22, 51, 62, 5,
+    ROLL + OXBLOOD, 22, 51, 62, 46, 54, 62, 5,
+    BALL + CLOTH, 47, 56, 28, 24, 0, 0, 0,
+    BALL + BRASS, 49, 57, 18, 20, 0, 0, 0,
+    LIMB + INK, 47, 56, 2, 51, 57, 2, 0,
+    LIMB + BONE, 10, 61, 0, 4, 58, 0, 0,
+    BALL + BRONZE, 57, 60, 14, 12, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + SMOKE, 58, 55, 1, 57, 45, 4, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Gutter Eel
+    ART_WHEN, ART_LIVE, 2, 0, 0, 0, 0, 0,
+    PIPE + VERDIGRIS, 14, 60, 36, 48, 16, 32, 64,
+    PIPE + VERDIGRIS, 50, 60, 36, 52, 16, 32, 64,
+    LIMB + VERDIGRIS, 58, 58, 12, 62, 47, 0, 0,
+    PAIR + ART_CORAL, 14, 46, 6, 12, 39, 0, 0,
+    ART_WHEN, ART_CALM, 254, 0, 0, 0, 0, 0,
+    PAIR + ART_CORAL, 20, 38, 9, 13, 30, 0, 0,
+    LIMB + ART_CORAL, 32, 32, 10, 32, 24, 0, 0,
+    BALL + VERDIGRIS, 32, 46, 58, 50, 0, 0, 0,
+    BALL + ART_SEA, 32, 54, 50, 26, 0, 0, 0,
+    PAIR + MOSS, 24, 41, 7, 21, 45, 5, 0,
+    PAIR + DEEP, 20, 47, 1, 19, 53, 1, 0,
+    PAIR + DEEP, 18, 47, 1, 18, 53, 1, 0,
+    BALL + MOSS, 32, 37, 9, 6, 0, 0, 0,
+    PAIR + AMBER, 24, 38, 9, 24, 38, 9, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    DISC + DEEP, 32, 50, 48, 28, 0, 0, 0,
+    PAIR + BONE, 22, 45, 4, 23, 50, 0, 0,
+    PAIR + BONE, 26, 44, 4, 26, 51, 0, 0,
+    PAIR + BONE, 30, 43, 4, 30, 50, 0, 0,
+    PAIR + BONE, 24, 55, 4, 24, 51, 0, 0,
+    PAIR + BONE, 28, 57, 4, 28, 52, 0, 0,
+    LIMB + WATER, 27, 51, 1, 26, 57, 1, 0,
+    LIMB + WATER, 37, 51, 1, 38, 56, 1, 0,
+    ART_WHEN, ART_WALK, 254, 0, 0, 0, 0, 0,
+    PAIR + PALE, 24, 39, 5, 24, 39, 5, 0,
+    PAIR + INK, 24, 39, 1, 24, 40, 1, 0,
+    ART_WHEN, ART_HURT, 0, 0, 0, 0, 0, 0,
+    PAIR + HOT, 22, 38, 1, 26, 40, 1, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    PAIR + VERDIGRIS, 28, 44, 26, 28, 58, 26, 0,
+    PAIR + ART_CORAL, 18, 24, 10, 9, 14, 0, 0,
+    LIMB + ART_CORAL, 32, 14, 10, 32, 5, 0, 0,
+    BALL + VERDIGRIS, 32, 30, 68, 72, 0, 0, 0,
+    BALL + ART_SEA, 32, 40, 58, 38, 0, 0, 0,
+    PAIR + MOSS, 21, 18, 9, 17, 25, 6, 0,
+    BALL + MOSS, 32, 15, 12, 7, 0, 0, 0,
+    PAIR + DEEP, 17, 28, 2, 16, 38, 1, 0,
+    PAIR + AMBER, 23, 18, 10, 23, 18, 10, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    DISC + DEEP, 32, 35, 56, 52, 0, 0, 0,
+    DISC + GORE, 32, 40, 32, 24, 0, 0, 0,
+    PAIR + BONE, 20, 28, 5, 22, 36, 0, 0,
+    PAIR + BONE, 24, 25, 5, 25, 34, 0, 0,
+    PAIR + BONE, 29, 23, 5, 29, 33, 0, 0,
+    PAIR + BONE, 21, 43, 5, 22, 36, 0, 0,
+    PAIR + BONE, 25, 46, 5, 25, 38, 0, 0,
+    PAIR + BONE, 30, 48, 5, 30, 40, 0, 0,
+    PAIR + PALE, 23, 19, 6, 23, 19, 6, 0,
+    PAIR + INK, 23, 19, 1, 23, 20, 1, 0,
+    ART_WHEN, ART_DEAD, 0, 0, 0, 0, 0, 0,
+    LIMB + VERDIGRIS, 4, 60, 3, 20, 57, 14, 0,
+    LIMB + VERDIGRIS, 20, 57, 14, 44, 57, 19, 0,
+    LIMB + ART_SEA, 20, 55, 8, 44, 54, 11, 0,
+    BALL + VERDIGRIS, 49, 56, 44, 28, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    DISC + DEEP, 52, 57, 28, 14, 0, 0, 0,
+    LIMB + BONE, 47, 55, 3, 48, 58, 0, 0,
+    LIMB + BONE, 51, 54, 3, 51, 58, 0, 0,
+    LIMB + BONE, 55, 55, 3, 55, 58, 0, 0,
+    DISC + GORE, 40, 62, 60, 5, 0, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Glass Knight
+    ART_WHEN, ART_LIVE, 1, 253, 0, 0, 0, 0,
+    LIMB + GLASS, 26, 44, 15, 24, 58, 13, 0,
+    LIMB + GLASS, 24, 60, 11, 21, 61, 9, 0,
+    ART_WHEN, ART_LIVE, 1, 0, 253, 0, 0, 0,
+    LIMB + GLASS, 38, 44, 15, 40, 58, 13, 0,
+    LIMB + GLASS, 40, 60, 11, 43, 61, 9, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    TURN + GLASS, 22, 19, 45, 38, 25, 39, 0,
+    TURN + GLASS, 38, 25, 39, 47, 21, 43, 0,
+    LIMB + GLASS, 17, 25, 21, 14, 38, 12, 0,
+    LIMB + GLASS, 14, 38, 12, 20, 43, 11, 0,
+    ART_WHEN, ART_CALM, 0, 0, 0, 0, 0, 0,
+    LIMB + GLASS, 47, 25, 21, 50, 40, 12, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    LIMB + GLASS, 47, 25, 21, 54, 16, 12, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    TURN + GLASS, 6, 29, 35, 10, 25, 39, 0,
+    TURN + GLASS, 10, 25, 39, 21, 26, 38, 0,
+    ART_PANES, 32, 32, 160, 160, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + GORE, 32, 7, 8, 32, 1, 3, 0,
+    LIMB + INK, 26, 14, 3, 38, 14, 3, 0,
+    LIMB + STEEL, 32, 16, 3, 32, 21, 2, 0,
+    LIMB + STEEL, 25, 38, 5, 39, 38, 5, 0,
+    BALL + BRASS, 32, 38, 10, 10, 0, 0, 0,
+    ART_WHEN, ART_OPEN, 0, 0, 0, 0, 0, 0,
+    PAIR + AMBER, 28, 14, 1, 30, 14, 1, 0,
+    ART_WHEN, ART_CALM, 0, 0, 0, 0, 0, 0,
+    LIMB + WATER, 53, 40, 5, 60, 8, 1, 0,
+    LIMB + BRASS, 48, 38, 4, 58, 41, 4, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    LIMB + WATER, 55, 14, 6, 20, 2, 1, 0,
+    LIMB + BRASS, 53, 9, 4, 51, 18, 4, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    GLOW, 40, 8, 18, 34, WATER, 0, 0,
+    ART_WHEN, ART_DEAD, 0, 0, 0, 0, 0, 0,
+    TURN + GLASS, 53, 16, 40, 62, 8, 46, 0,
+    LIMB + GLASS, 14, 56, 9, 5, 47, 0, 0,
+    LIMB + GLASS, 24, 54, 10, 21, 42, 0, 0,
+    LIMB + GLASS, 34, 54, 10, 41, 43, 0, 0,
+    LIMB + GLASS, 44, 58, 9, 58, 50, 0, 0,
+    LIMB + GLASS, 50, 61, 6, 62, 60, 0, 0,
+    BALL + GLASS, 50, 57, 26, 22, 0, 0, 0,
+    ART_PANES, 32, 52, 160, 100, 0, 0, 0,
+    LIMB + INK, 46, 57, 2, 54, 57, 2, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Candle Widow
+    ART_WHEN, ART_LIVE, 1, 254, 0, 0, 0, 0,
+    PAIR + BRONZE, 27, 40, 6, 14, 24, 5, 0,
+    PAIR + BRONZE, 14, 24, 5, 3, 61, 1, 0,
+    ART_WHEN, ART_LIVE, 255, 0, 254, 0, 0, 0,
+    PAIR + BRONZE, 28, 43, 6, 18, 33, 5, 0,
+    PAIR + BRONZE, 18, 33, 5, 11, 61, 1, 0,
+    ART_WHEN, ART_CALM, 1, 254, 0, 0, 0, 0,
+    PAIR + BRONZE, 29, 46, 6, 22, 42, 5, 0,
+    PAIR + BRONZE, 22, 42, 5, 20, 61, 1, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    PAIR + BRONZE, 27, 44, 6, 12, 40, 5, 0,
+    PAIR + BRONZE, 12, 40, 5, 9, 15, 1, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    LIMB + BRONZE, 32, 26, 6, 32, 36, 9, 0,
+    PIPE + BRONZE, 32, 22, 56, 28, 5, 0, 32,
+    LIMB + BONE, 32, 18, 9, 32, 26, 10, 0,
+    PAIR + BONE, 18, 16, 7, 18, 21, 8, 0,
+    PAIR + BONE, 25, 20, 7, 25, 27, 8, 0,
+    BALL + BRONZE, 32, 38, 44, 32, 0, 0, 0,
+    STAIN, VERDIGRIS, 55, 0, 0, 0, 0, 0,
+    BALL + BRASS, 32, 48, 26, 24, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    PAIR + BONE, 29, 52, 5, 30, 58, 0, 0,
+    ART_WHEN, ART_OPEN, 0, 0, 0, 0, 0, 0,
+    PAIR + HOT, 28, 46, 4, 28, 46, 4, 0,
+    PAIR + HOT, 31, 49, 2, 31, 49, 2, 0,
+    PAIR + HOT, 26, 50, 1, 26, 50, 1, 0,
+    FLAME, 32, 17, 12, 4, 0, 0, 0,
+    FLAME, 18, 15, 10, 3, 0, 0, 0,
+    FLAME, 46, 15, 10, 3, 0, 0, 0,
+    FLAME, 25, 19, 10, 3, 0, 0, 0,
+    FLAME, 39, 19, 10, 3, 0, 0, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    BURST, 32, 11, 12, 7, 0, 0, 0,
+    BURST, 18, 10, 8, 5, 0, 0, 0,
+    BURST, 46, 10, 8, 5, 0, 0, 0,
+    ART_WHEN, ART_DEAD, 0, 0, 0, 0, 0, 0,
+    LIMB + BRONZE, 20, 58, 6, 6, 50, 5, 0,
+    LIMB + BRONZE, 6, 50, 5, 14, 44, 1, 0,
+    LIMB + BRONZE, 24, 56, 6, 16, 44, 5, 0,
+    LIMB + BRONZE, 16, 44, 5, 26, 40, 1, 0,
+    LIMB + BRONZE, 40, 56, 6, 50, 44, 5, 0,
+    LIMB + BRONZE, 50, 44, 5, 41, 39, 1, 0,
+    LIMB + BRONZE, 44, 58, 6, 59, 50, 5, 0,
+    LIMB + BRONZE, 59, 50, 5, 53, 43, 1, 0,
+    BALL + BRONZE, 32, 56, 46, 25, 0, 0, 0,
+    STAIN, VERDIGRIS, 55, 0, 0, 0, 0, 0,
+    BALL + BRASS, 44, 58, 20, 17, 0, 0, 0,
+    LIMB + BONE, 8, 61, 6, 20, 61, 6, 0,
+    LIMB + BONE, 52, 60, 6, 60, 61, 6, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + SMOKE, 23, 59, 1, 24, 50, 4, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Rook Gargoyle
+    ART_WHEN, ART_WALKA, 0, 0, 0, 0, 0, 0,
+    PAIR + STONE, 24, 26, 13, 9, 10, 9, 0,
+    PAIR + BONE, 9, 10, 6, 6, 3, 0, 0,
+    PAIR + STEEL, 16, 18, 5, 9, 10, 4, 0,
+    PAIR + DUSK, 9, 11, 9, 2, 24, 3, 0,
+    PAIR + DUSK, 13, 15, 9, 7, 32, 3, 0,
+    PAIR + DUSK, 18, 20, 9, 14, 36, 3, 0,
+    ART_WHEN, ART_REST, 0, 0, 0, 0, 0, 0,
+    PAIR + STONE, 24, 25, 13, 8, 24, 9, 0,
+    PAIR + BONE, 8, 24, 6, 5, 17, 0, 0,
+    PAIR + STEEL, 16, 24, 5, 8, 24, 4, 0,
+    PAIR + DUSK, 8, 25, 9, 2, 44, 3, 0,
+    PAIR + DUSK, 13, 26, 9, 9, 48, 3, 0,
+    PAIR + DUSK, 19, 27, 9, 16, 46, 3, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    PAIR + STONE, 24, 24, 13, 8, 5, 9, 0,
+    PAIR + BONE, 8, 5, 6, 5, 0, 0, 0,
+    PAIR + STEEL, 16, 14, 5, 8, 5, 4, 0,
+    PAIR + DUSK, 8, 6, 9, 1, 14, 3, 0,
+    PAIR + DUSK, 11, 10, 9, 3, 26, 3, 0,
+    PAIR + DUSK, 17, 17, 9, 10, 34, 3, 0,
+    ART_WHEN, ART_LIVE, 0, 2, 254, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    PAIR + STEEL, 28, 43, 8, 27, 50, 5, 0,
+    PAIR + BONE, 27, 50, 4, 23, 55, 0, 0,
+    PAIR + BONE, 27, 50, 4, 30, 56, 0, 0,
+    BALL + STONE, 32, 32, 40, 52, 0, 0, 0,
+    PIPE + DUSK, 32, 30, 24, 20, 2, 2, 30,
+    PIPE + DUSK, 32, 36, 24, 20, 2, 2, 30,
+    BALL + MOSS, 26, 37, 10, 8, 0, 0, 0,
+    BALL + MOSS, 38, 28, 9, 7, 0, 0, 0,
+    PAIR + STEEL, 25, 27, 8, 22, 33, 5, 0,
+    LIMB + HOT, 31, 25, 2, 34, 30, 2, 0,
+    LIMB + HOT, 34, 30, 2, 30, 35, 2, 0,
+    LIMB + HOT, 30, 35, 2, 33, 41, 1, 0,
+    LIMB + HOT, 34, 30, 1, 37, 33, 0, 0,
+    LIMB + HOT, 30, 35, 1, 27, 34, 0, 0,
+    GLOW, 32, 33, 9, 30, HOT, 0, 0,
+    BALL + STONE, 32, 17, 32, 30, 0, 0, 0,
+    PAIR + STONE, 26, 11, 6, 26, 7, 6, 0,
+    LIMB + STONE, 32, 10, 6, 32, 6, 6, 0,
+    PAIR + BONE, 26, 10, 8, 19, 6, 5, 0,
+    PAIR + BONE, 19, 6, 5, 17, 0, 0, 0,
+    LIMB + DUSK, 32, 5, 3, 32, 13, 2, 0,
+    PAIR + STONE, 25, 14, 6, 31, 14, 4, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + BRONZE, 32, 18, 11, 32, 27, 1, 0,
+    ART_WHEN, ART_OPEN, 0, 2, 254, 0, 0, 0,
+    PAIR + INK, 28, 15, 7, 28, 15, 7, 0,
+    PAIR + TEAL, 28, 15, 3, 28, 15, 3, 0,
+    GLOW, 28, 15, 5, 40, TEAL, 0, 0,
+    GLOW, 36, 15, 5, 40, TEAL, 0, 0,
+    ART_WHEN, ART_HURT, 0, 0, 0, 0, 0, 0,
+    PAIR + INK, 26, 14, 2, 30, 16, 2, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    LIMB + INK, 32, 22, 6, 32, 24, 6, 0,
+    LIMB + BRONZE, 32, 27, 8, 32, 32, 1, 0,
+    ART_WHEN, ART_DEAD, 0, 0, 0, 0, 0, 0,
+    LIMB + STONE, 14, 58, 12, 4, 46, 8, 0,
+    LIMB + DUSK, 5, 47, 8, 2, 61, 3, 0,
+    LIMB + DUSK, 10, 52, 8, 10, 62, 3, 0,
+    BALL + STONE, 27, 56, 40, 26, 0, 0, 0,
+    LIMB + DUSK, 40, 57, 10, 62, 60, 3, 0,
+    LIMB + DUSK, 38, 54, 10, 58, 50, 3, 0,
+    BALL + STONE, 46, 57, 24, 20, 0, 0, 0,
+    LIMB + BRONZE, 48, 58, 8, 56, 61, 1, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + INK, 45, 55, 2, 48, 57, 2, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Thorn Abbess
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    PIPE + BRASS, 32, 15, 60, 56, 5, 0, 64,
+    PAIR + BONE, 18, 10, 5, 8, 4, 0, 0,
+    PAIR + BONE, 24, 3, 5, 19, 0, 0, 0,
+    PAIR + BONE, 17, 18, 5, 6, 18, 0, 0,
+    PAIR + BONE, 21, 24, 5, 12, 28, 0, 0,
+    ART_WHEN, ART_LIVE, 1, 0, 0, 0, 0, 0,
+    TURN + BARK, 42, 18, 46, 53, 9, 55, 10,
+    TURN + BARK, 53, 9, 55, 62, 3, 61, 10,
+    PIPE + BRIAR, 32, 52, 88, 28, 6, 2, 30,
+    PIPE + BRIAR, 24, 58, 72, 40, 5, 36, 62,
+    PIPE + BRIAR, 42, 58, 72, 44, 5, 34, 60,
+    PAIR + BONE, 12, 55, 6, 3, 48, 0, 0,
+    PAIR + BONE, 20, 47, 5, 13, 41, 0, 0,
+    PAIR + GORE, 22, 54, 12, 22, 54, 12, 0,
+    PAIR + HOT, 22, 53, 5, 22, 53, 5, 0,
+    BALL + GORE, 32, 58, 16, 14, 0, 0, 0,
+    BALL + HOT, 32, 57, 8, 7, 0, 0, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    TURN + CLOTH, 23, 23, 41, 28, 18, 46, 8,
+    TURN + CLOTH, 28, 18, 46, 42, 18, 46, 8,
+    PAIR + BONE, 26, 27, 8, 31, 38, 4, 0,
+    BALL + GORE, 32, 37, 14, 14, 0, 0, 0,
+    BALL + CLOTH, 32, 14, 42, 46, 0, 0, 0,
+    BALL + BONE, 32, 15, 32, 38, 0, 0, 0,
+    ART_WHEN, ART_CALM, 0, 1, 255, 0, 0, 0,
+    PAIR + BRIAR, 19, 29, 16, 8, 40, 11, 0,
+    PAIR + BRIAR, 8, 40, 11, 12, 48, 8, 0,
+    PAIR + BONE, 11, 48, 6, 5, 57, 0, 0,
+    PAIR + BONE, 12, 48, 6, 11, 59, 0, 0,
+    PAIR + BONE, 13, 48, 6, 17, 57, 0, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    PAIR + BRIAR, 19, 29, 16, 7, 28, 11, 0,
+    PAIR + BRIAR, 7, 28, 11, 8, 15, 8, 0,
+    PAIR + BONE, 7, 15, 6, 1, 5, 0, 0,
+    PAIR + BONE, 8, 15, 6, 8, 2, 0, 0,
+    PAIR + BONE, 9, 15, 6, 15, 5, 0, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    BALL + FLESH, 32, 16, 23, 29, 0, 0, 0,
+    PAIR + INK, 27, 14, 5, 30, 15, 5, 0,
+    PAIR + INK, 28, 16, 0, 28, 21, 0, 0,
+    ART_WHEN, ART_OPEN, 0, 0, 0, 0, 0, 0,
+    PAIR + HOT, 28, 14, 2, 29, 15, 2, 0,
+    ART_WHEN, ART_CALM, 0, 0, 0, 0, 0, 0,
+    LIMB + GORE, 30, 20, 1, 34, 20, 1, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    DISC + DEEP, 32, 20, 13, 14, 0, 0, 0,
+    PAIR + BONE, 30, 18, 1, 30, 20, 0, 0,
+    ART_WHEN, ART_DEAD, 0, 0, 0, 0, 0, 0,
+    PIPE + BRASS, 50, 50, 40, 44, 5, 20, 64,
+    ROLL + BARK, 2, 56, 62, 16, 46, 62, 8,
+    ROLL + BARK, 16, 46, 62, 40, 50, 62, 8,
+    LIMB + BRIAR, 4, 60, 8, 30, 46, 7, 0,
+    LIMB + BRIAR, 14, 48, 7, 38, 61, 8, 0,
+    LIMB + BONE, 12, 49, 6, 6, 38, 0, 0,
+    LIMB + BONE, 22, 47, 6, 24, 35, 0, 0,
+    LIMB + BONE, 32, 50, 6, 38, 40, 0, 0,
+    BALL + GORE, 18, 54, 14, 13, 0, 0, 0,
+    BALL + GORE, 31, 57, 14, 13, 0, 0, 0,
+    BALL + BONE, 48, 55, 34, 28, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    BALL + FLESH, 49, 56, 24, 20, 0, 0, 0,
+    LIMB + INK, 45, 55, 2, 48, 56, 2, 0,
+    LIMB + INK, 51, 57, 2, 53, 57, 2, 0,
+    DISC + GORE, 30, 62, 104, 6, 0, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Organ Colossus
+    ART_WHEN, ART_LIVE, 0, 253, 0, 0, 0, 0,
+    TURN + WOOD, 48, 12, 26, 61, 9, 27, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 253, 0, 0, 0,
+    TURN + WOOD, 48, 38, 52, 61, 37, 55, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    TURN + BRASS, 1, 29, 35, 34, 28, 36, 0,
+    TURN + STEEL, 4, 23, 28, 34, 22, 28, 0,
+    TURN + STEEL, 4, 36, 41, 34, 36, 42, 0,
+    TURN + BRASS, 9, 17, 22, 34, 16, 22, 0,
+    TURN + BRASS, 9, 42, 47, 34, 42, 48, 0,
+    TURN + STEEL, 14, 11, 16, 34, 10, 16, 0,
+    TURN + STEEL, 14, 48, 53, 34, 48, 54, 0,
+    LIMB + INK, 31, 8, 3, 33, 8, 3, 0,
+    PAIR + INK, 25, 11, 2, 26, 11, 2, 0,
+    PAIR + INK, 19, 15, 2, 20, 15, 2, 0,
+    PAIR + INK, 13, 19, 2, 14, 19, 2, 0,
+    TURN + WOOD, 28, 8, 56, 52, 7, 57, 0,
+    TURN + BRASS, 28, 6, 58, 30, 6, 58, 0,
+    TURN + BRASS, 50, 5, 59, 52, 5, 59, 0,
+    ART_WHEN, ART_CALM, 0, 2, 254, 0, 0, 0,
+    PAIR + BRASS, 7, 32, 17, 5, 44, 13, 0,
+    PAIR + STEEL, 5, 46, 17, 6, 54, 21, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    PAIR + BRASS, 7, 32, 17, 4, 20, 13, 0,
+    PAIR + STEEL, 5, 18, 17, 6, 8, 21, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_CALM, 0, 0, 0, 0, 0, 0,
+    TURN + DEEP, 41, 12, 52, 48, 12, 52, 0,
+    PAIR + BONE, 14, 43, 5, 14, 47, 5, 0,
+    PAIR + BONE, 18, 43, 5, 18, 47, 5, 0,
+    PAIR + BONE, 22, 43, 5, 22, 47, 5, 0,
+    PAIR + BONE, 26, 43, 5, 26, 47, 5, 0,
+    PAIR + BONE, 30, 43, 5, 30, 47, 5, 0,
+    PAIR + INK, 16, 42, 2, 16, 45, 2, 0,
+    PAIR + INK, 20, 42, 2, 20, 45, 2, 0,
+    PAIR + INK, 28, 42, 2, 28, 45, 2, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    DISC + INK, 32, 44, 84, 30, 0, 0, 0,
+    DISC + GORE, 32, 47, 60, 16, 0, 0, 0,
+    PAIR + BONE, 16, 39, 5, 17, 43, 2, 0,
+    PAIR + BONE, 21, 38, 5, 21, 43, 2, 0,
+    PAIR + BONE, 26, 38, 5, 26, 43, 2, 0,
+    PAIR + BONE, 30, 38, 5, 30, 42, 2, 0,
+    PAIR + BONE, 18, 50, 5, 19, 46, 2, 0,
+    PAIR + BONE, 24, 51, 5, 24, 47, 2, 0,
+    PAIR + BONE, 30, 51, 5, 30, 47, 2, 0,
+    BURST, 26, 4, 9, 6, 0, 0, 0,
+    BURST, 38, 4, 9, 6, 0, 0, 0,
+    BURST, 14, 12, 8, 5, 0, 0, 0,
+    BURST, 50, 12, 8, 5, 0, 0, 0,
+    ART_WHEN, ART_OPEN, 0, 0, 0, 0, 0, 0,
+    PAIR + INK, 20, 35, 12, 22, 35, 10, 0,
+    PAIR + AMBER, 20, 35, 7, 22, 35, 5, 0,
+    PAIR + WHITE, 21, 35, 2, 21, 35, 2, 0,
+    ART_WHEN, ART_HURT, 0, 0, 0, 0, 0, 0,
+    PAIR + HOT, 18, 34, 2, 25, 37, 2, 0,
+    ART_WHEN, ART_DEAD, 0, 0, 0, 0, 0, 0,
+    TURN + WOOD, 48, 10, 50, 62, 4, 56, 0,
+    LIMB + BRASS, 6, 58, 12, 26, 36, 10, 0,
+    LIMB + STEEL, 20, 56, 11, 38, 32, 9, 0,
+    LIMB + BRASS, 60, 58, 12, 40, 40, 10, 0,
+    LIMB + STEEL, 34, 60, 12, 62, 50, 9, 0,
+    LIMB + BRASS, 2, 60, 11, 30, 60, 10, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + INK, 26, 36, 5, 26, 36, 5, 0,
+    LIMB + INK, 38, 32, 4, 38, 32, 4, 0,
+    LIMB + INK, 40, 40, 5, 40, 40, 5, 0,
+    LIMB + BONE, 32, 52, 5, 34, 56, 5, 0,
+    LIMB + BONE, 38, 50, 5, 42, 53, 5, 0,
+    LIMB + BONE, 46, 55, 5, 45, 60, 5, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + SMOKE, 40, 28, 2, 43, 14, 8, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Drowned Bishop
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    DISC + GLASS, 32, 61, 122, 11, 0, 0, 0,
+    DISC + WATER, 30, 61, 90, 6, 0, 0, 0,
+    LIMB + BRASS, 55, 20, 5, 56, 60, 5, 0,
+    PIPE + BRASS, 50, 16, 20, 24, 5, 30, 74,
+    ART_WHEN, ART_LIVE, 1, 0, 0, 0, 0, 0,
+    TURN + CLOTH, 26, 16, 48, 36, 7, 57, 8,
+    TURN + CLOTH, 36, 7, 57, 59, 4, 60, 12,
+    BALL + ART_SEA, 32, 44, 78, 68, 0, 0, 0,
+    PAIR + BRASS, 17, 29, 6, 12, 44, 6, 0,
+    PAIR + BRASS, 12, 44, 6, 12, 58, 6, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    BALL + ART_SEA, 32, 24, 52, 40, 0, 0, 0,
+    TURN + BONE, 1, 31, 33, 11, 20, 44, 0,
+    TURN + BONE, 11, 20, 44, 17, 22, 42, 0,
+    TURN + BRASS, 15, 21, 43, 17, 21, 43, 0,
+    LIMB + GORE, 32, 5, 0, 32, 10, 8, 0,
+    BALL + STONE, 23, 12, 11, 10, 0, 0, 0,
+    BALL + STONE, 40, 8, 9, 8, 0, 0, 0,
+    BALL + STONE, 42, 14, 10, 9, 0, 0, 0,
+    BALL + STONE, 24, 40, 12, 11, 0, 0, 0,
+    BALL + STONE, 19, 48, 14, 13, 0, 0, 0,
+    BALL + STONE, 43, 52, 13, 12, 0, 0, 0,
+    BALL + STONE, 40, 38, 10, 9, 0, 0, 0,
+    PAIR + ART_SEA, 9, 38, 16, 11, 48, 14, 0,
+    PAIR + ART_SEA, 12, 49, 12, 17, 52, 6, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    DISC + INK, 23, 12, 5, 4, 0, 0, 0,
+    DISC + INK, 42, 14, 4, 4, 0, 0, 0,
+    DISC + INK, 24, 40, 5, 5, 0, 0, 0,
+    DISC + INK, 19, 48, 7, 6, 0, 0, 0,
+    DISC + INK, 43, 52, 6, 5, 0, 0, 0,
+    PAIR + MOSS, 24, 31, 5, 22, 41, 1, 0,
+    PAIR + MOSS, 29, 32, 5, 30, 46, 1, 0,
+    LIMB + WATER, 12, 55, 2, 12, 60, 0, 0,
+    LIMB + WATER, 51, 53, 2, 51, 60, 0, 0,
+    ART_WHEN, ART_OPEN, 0, 0, 0, 0, 0, 0,
+    PAIR + INK, 25, 22, 10, 25, 22, 10, 0,
+    PAIR + WHITE, 25, 22, 6, 25, 22, 6, 0,
+    PAIR + INK, 26, 23, 1, 26, 23, 1, 0,
+    ART_WHEN, ART_HURT, 0, 0, 0, 0, 0, 0,
+    PAIR + INK, 22, 21, 3, 28, 24, 3, 0,
+    ART_WHEN, ART_CALM, 0, 0, 0, 0, 0, 0,
+    PIPE + INK, 32, 32, 26, 16, 5, 34, 62,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    DISC + INK, 32, 32, 34, 34, 0, 0, 0,
+    DISC + GORE, 32, 34, 20, 20, 0, 0, 0,
+    LIMB + WATER, 30, 34, 12, 24, 60, 22, 0,
+    LIMB + WATER, 34, 34, 10, 42, 60, 20, 0,
+    LIMB + WHITE, 31, 36, 3, 30, 58, 6, 0,
+    PAIR + BONE, 28, 26, 3, 28, 29, 0, 0,
+    ART_WHEN, ART_DEAD, 0, 0, 0, 0, 0, 0,
+    DISC + GLASS, 32, 60, 126, 16, 0, 0, 0,
+    BALL + CLOTH, 27, 55, 96, 34, 0, 0, 0,
+    BALL + ART_SEA, 27, 52, 70, 42, 0, 0, 0,
+    BALL + ART_SEA, 46, 56, 36, 28, 0, 0, 0,
+    BALL + STONE, 20, 47, 13, 12, 0, 0, 0,
+    BALL + STONE, 33, 49, 12, 11, 0, 0, 0,
+    LIMB + BRASS, 3, 60, 5, 26, 61, 5, 0,
+    ROLL + BONE, 50, 50, 62, 57, 48, 62, 0,
+    ROLL + BONE, 57, 48, 62, 63, 55, 57, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    DISC + INK, 20, 47, 6, 5, 0, 0, 0,
+    LIMB + INK, 42, 53, 2, 45, 55, 2, 0,
+    LIMB + INK, 42, 60, 3, 47, 59, 3, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Candle Hydra
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    TURN + BONE, 46, 18, 46, 56, 8, 56, 10,
+    TURN + BONE, 56, 8, 56, 62, 3, 61, 10,
+    PAIR + BONE, 10, 58, 11, 5, 61, 9, 0,
+    ART_WHEN, ART_CALM, 2, 0, 0, 0, 0, 0,
+    LIMB + BONE, 25, 50, 17, 10, 38, 13, 0,
+    LIMB + BONE, 10, 38, 13, 9, 26, 14, 0,
+    LIMB + BONE, 39, 50, 17, 54, 38, 13, 0,
+    LIMB + BONE, 54, 38, 13, 55, 26, 14, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_CALM, 254, 0, 0, 0, 0, 0,
+    LIMB + BONE, 28, 48, 17, 20, 34, 13, 0,
+    LIMB + BONE, 20, 34, 13, 22, 20, 15, 0,
+    LIMB + BONE, 36, 48, 17, 44, 34, 13, 0,
+    LIMB + BONE, 44, 34, 13, 42, 20, 15, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    PAIR + BONE, 25, 50, 17, 10, 44, 13, 0,
+    PAIR + BONE, 10, 44, 13, 7, 32, 16, 0,
+    PAIR + BONE, 28, 48, 17, 18, 32, 13, 0,
+    PAIR + BONE, 18, 32, 13, 17, 20, 17, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_LIVE, 0, 1, 255, 0, 0, 0,
+    LIMB + BONE, 32, 50, 22, 32, 26, 19, 0,
+    BALL + BONE, 32, 23, 32, 30, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    PAIR + PALE, 25, 27, 4, 24, 38, 2, 0,
+    PAIR + PALE, 28, 33, 3, 28, 43, 2, 0,
+    PAIR + INK, 28, 21, 8, 29, 22, 8, 0,
+    PAIR + BONE, 24, 17, 5, 31, 20, 4, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    PAIR + BRASS, 20, 51, 6, 31, 54, 6, 0,
+    PAIR + BONE, 14, 57, 13, 14, 60, 9, 0,
+    PAIR + INK, 12, 57, 5, 12, 57, 5, 0,
+    PAIR + INK, 16, 57, 5, 16, 57, 5, 0,
+    PAIR + INK, 13, 61, 1, 15, 61, 1, 0,
+    PIPE + BRASS, 32, 55, 17, 19, 4, 0, 64,
+    BALL + GORE, 32, 55, 14, 16, 0, 0, 0,
+    LIMB + WHITE, 30, 53, 1, 30, 53, 1, 0,
+    ART_WHEN, ART_WALK, 0, 1, 255, 0, 0, 0,
+    PAIR + AMBER, 28, 22, 3, 28, 22, 3, 0,
+    DISC + INK, 32, 28, 19, 12, 0, 0, 0,
+    PAIR + BONE, 29, 26, 2, 29, 28, 0, 0,
+    PAIR + BONE, 31, 26, 2, 31, 29, 0, 0,
+    PAIR + BONE, 30, 31, 2, 30, 29, 0, 0,
+    FLAME, 32, 17, 16, 6, 0, 0, 0,
+    ART_WHEN, ART_WALK, 2, 0, 0, 0, 0, 0,
+    LIMB + INK, 7, 25, 4, 7, 26, 4, 0,
+    LIMB + INK, 11, 25, 4, 11, 26, 4, 0,
+    LIMB + INK, 53, 25, 4, 53, 26, 4, 0,
+    LIMB + INK, 57, 25, 4, 57, 26, 4, 0,
+    LIMB + AMBER, 7, 26, 1, 7, 26, 1, 0,
+    LIMB + AMBER, 11, 26, 1, 11, 26, 1, 0,
+    LIMB + AMBER, 53, 26, 1, 53, 26, 1, 0,
+    LIMB + AMBER, 57, 26, 1, 57, 26, 1, 0,
+    DISC + INK, 9, 31, 8, 9, 0, 0, 0,
+    DISC + INK, 55, 31, 8, 9, 0, 0, 0,
+    FLAME, 9, 23, 14, 5, 0, 0, 0,
+    FLAME, 55, 23, 14, 5, 0, 0, 0,
+    ART_WHEN, ART_WALK, 254, 0, 0, 0, 0, 0,
+    LIMB + INK, 20, 19, 4, 20, 20, 4, 0,
+    LIMB + INK, 24, 19, 4, 24, 20, 4, 0,
+    LIMB + INK, 40, 19, 4, 40, 20, 4, 0,
+    LIMB + INK, 44, 19, 4, 44, 20, 4, 0,
+    LIMB + AMBER, 20, 20, 1, 20, 20, 1, 0,
+    LIMB + AMBER, 24, 20, 1, 24, 20, 1, 0,
+    LIMB + AMBER, 40, 20, 1, 40, 20, 1, 0,
+    LIMB + AMBER, 44, 20, 1, 44, 20, 1, 0,
+    DISC + INK, 22, 25, 8, 9, 0, 0, 0,
+    DISC + INK, 42, 25, 8, 9, 0, 0, 0,
+    FLAME, 22, 17, 15, 5, 0, 0, 0,
+    FLAME, 42, 17, 15, 5, 0, 0, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    PAIR + HOT, 28, 20, 2, 30, 22, 2, 0,
+    DISC + DEEP, 32, 29, 18, 18, 0, 0, 0,
+    DISC + AMBER, 32, 30, 10, 10, 0, 0, 0,
+    PAIR + INK, 5, 31, 2, 9, 31, 2, 0,
+    PAIR + DEEP, 7, 36, 6, 7, 37, 6, 0,
+    PAIR + INK, 15, 19, 2, 19, 19, 2, 0,
+    PAIR + DEEP, 17, 24, 6, 17, 25, 6, 0,
+    FLAME, 32, 19, 19, 10, 0, 0, 0,
+    FLAME, 17, 17, 17, 8, 0, 0, 0,
+    FLAME, 47, 17, 17, 8, 0, 0, 0,
+    FLAME, 7, 29, 17, 7, 0, 0, 0,
+    FLAME, 57, 29, 17, 7, 0, 0, 0,
+    ART_WHEN, ART_HURT, 0, 0, 0, 0, 0, 0,
+    PAIR + INK, 7, 25, 2, 11, 26, 2, 0,
+    PAIR + INK, 20, 19, 2, 24, 20, 2, 0,
+    DISC + DEEP, 32, 28, 12, 8, 0, 0, 0,
+    FLAME, 32, 17, 6, 3, 0, 0, 0,
+    ART_WHEN, ART_DEAD, 0, 0, 0, 0, 0, 0,
+    DISC + BONE, 32, 59, 124, 18, 0, 0, 0,
+    BALL + BONE, 30, 56, 80, 30, 0, 0, 0,
+    LIMB + BONE, 18, 54, 14, 6, 50, 15, 0,
+    LIMB + BONE, 44, 55, 14, 57, 54, 16, 0,
+    LIMB + BONE, 30, 50, 15, 24, 40, 15, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + INK, 4, 49, 2, 5, 52, 2, 0,
+    LIMB + INK, 57, 52, 2, 60, 53, 2, 0,
+    LIMB + INK, 22, 40, 2, 26, 41, 2, 0,
+    LIMB + INK, 24, 36, 0, 25, 33, 0, 0,
+    LIMB + SMOKE, 25, 31, 1, 22, 18, 7, 0,
+    BALL + GORE, 36, 56, 16, 14, 0, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Rose Window
+    ART_WHEN, ART_WALKA, 0, 0, 0, 0, 0, 0,
+    PAIR + STEEL, 16, 24, 9, 3, 8, 5, 0,
+    PAIR + STEEL, 14, 29, 9, 2, 19, 4, 0,
+    PAIR + STEEL, 14, 34, 9, 2, 31, 4, 0,
+    PAIR + STEEL, 16, 39, 9, 5, 43, 4, 0,
+    ART_WHEN, ART_REST, 0, 0, 0, 0, 0, 0,
+    PAIR + STEEL, 16, 24, 9, 2, 20, 5, 0,
+    PAIR + STEEL, 14, 29, 9, 1, 31, 4, 0,
+    PAIR + STEEL, 14, 34, 9, 3, 43, 4, 0,
+    PAIR + STEEL, 16, 39, 9, 7, 54, 4, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    PAIR + STEEL, 16, 22, 9, 6, 2, 5, 0,
+    PAIR + STEEL, 14, 26, 9, 1, 10, 4, 0,
+    PAIR + STEEL, 14, 32, 9, 0, 22, 4, 0,
+    PAIR + STEEL, 16, 38, 9, 2, 36, 4, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    PAIR + STEEL, 26, 50, 7, 23, 60, 0, 0,
+    LIMB + STEEL, 32, 51, 8, 32, 63, 0, 0,
+    DISC + GLASS, 32, 31, 84, 84, 0, 0, 0,
+    ART_PANES, 32, 31, 84, 84, 0, 0, 0,
+    LIMB + STEEL, 32, 11, 3, 32, 51, 3, 0,
+    LIMB + STEEL, 12, 31, 3, 52, 31, 3, 0,
+    PAIR + STEEL, 18, 17, 3, 46, 45, 3, 0,
+    PIPE + STEEL, 32, 31, 84, 84, 8, 0, 64,
+    PIPE + STEEL, 32, 31, 48, 48, 5, 0, 64,
+    PAIR + BRASS, 17, 16, 6, 17, 16, 6, 0,
+    PAIR + BRASS, 17, 46, 6, 17, 46, 6, 0,
+    LIMB + BRASS, 32, 10, 6, 32, 10, 6, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    DISC + INK, 32, 31, 43, 43, 0, 0, 0,
+    ART_WHEN, ART_WALK, 0, 0, 0, 0, 0, 0,
+    DISC + PALE, 32, 31, 38, 26, 0, 0, 0,
+    DISC + TEAL, 32, 31, 22, 22, 0, 0, 0,
+    DISC + INK, 32, 31, 11, 11, 0, 0, 0,
+    LIMB + WHITE, 30, 29, 0, 30, 29, 0, 0,
+    GLOW, 32, 31, 24, 26, TEAL, 0, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    DISC + PALE, 32, 31, 40, 38, 0, 0, 0,
+    DISC + HOT, 32, 31, 28, 28, 0, 0, 0,
+    DISC + INK, 32, 31, 10, 10, 0, 0, 0,
+    BURST, 32, 31, 8, 5, 0, 0, 0,
+    GLOW, 32, 31, 34, 40, HOT, 0, 0,
+    ART_WHEN, ART_HURT, 0, 0, 0, 0, 0, 0,
+    LIMB + HOT, 25, 31, 2, 39, 31, 2, 0,
+    ART_WHEN, ART_DEAD, 0, 0, 0, 0, 0, 0,
+    DISC + GLASS, 30, 62, 84, 76, 0, 0, 0,
+    ART_PANES, 30, 62, 84, 76, 0, 0, 0,
+    LIMB + STEEL, 30, 62, 4, 12, 50, 4, 0,
+    LIMB + STEEL, 30, 62, 4, 24, 43, 4, 0,
+    LIMB + STEEL, 30, 62, 4, 42, 47, 4, 0,
+    PIPE + STEEL, 30, 62, 84, 76, 7, 32, 56,
+    LIMB + STEEL, 48, 60, 9, 62, 44, 4, 0,
+    LIMB + STEEL, 46, 61, 9, 63, 56, 4, 0,
+    LIMB + STEEL, 8, 60, 9, 1, 46, 3, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    DISC + INK, 30, 58, 34, 22, 0, 0, 0,
+    LIMB + HOT, 25, 58, 1, 35, 59, 1, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Rain Mother
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    TURN + DEEP, 2, 29, 35, 8, 21, 43, 5,
+    TURN + DEEP, 8, 21, 43, 26, 16, 48, 6,
+    TURN + DEEP, 26, 16, 48, 40, 7, 57, 9,
+    TURN + DEEP, 40, 7, 57, 62, 1, 63, 12,
+    ART_WHEN, ART_LIVE, 0, 3, 253, 0, 0, 0,
+    ART_VEIL, 32, 36, 126, 148, 0, 0, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    PAIR + BONE, 21, 11, 5, 13, 3, 0, 0,
+    PAIR + BONE, 26, 5, 5, 21, 0, 0, 0,
+    PAIR + BONE, 19, 17, 5, 9, 12, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    DISC + INK, 32, 18, 34, 46, 0, 0, 0,
+    BALL + BONE, 32, 19, 24, 34, 0, 0, 0,
+    PAIR + INK, 28, 17, 7, 28, 18, 7, 0,
+    PAIR + GORE, 28, 20, 1, 27, 30, 0, 0,
+    BALL + GORE, 32, 7, 10, 13, 0, 0, 0,
+    ART_WHEN, ART_OPEN, 0, 0, 0, 0, 0, 0,
+    PAIR + WHITE, 28, 18, 2, 28, 18, 2, 0,
+    ART_WHEN, ART_CALM, 0, 0, 0, 0, 0, 0,
+    LIMB + DEEP, 31, 24, 2, 33, 24, 2, 0,
+    ART_WHEN, ART_CALM, 0, 2, 254, 0, 0, 0,
+    PAIR + BONE, 14, 36, 8, 20, 45, 7, 0,
+    PAIR + BONE, 20, 45, 5, 23, 56, 0, 0,
+    PAIR + BONE, 21, 45, 5, 27, 55, 0, 0,
+    PAIR + BONE, 19, 45, 5, 18, 57, 0, 0,
+    PAIR + BONE, 21, 44, 4, 29, 50, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    DISC + DEEP, 32, 24, 10, 14, 0, 0, 0,
+    PAIR + BONE, 16, 34, 8, 7, 28, 7, 0,
+    PAIR + BONE, 7, 28, 5, 1, 17, 0, 0,
+    PAIR + BONE, 7, 28, 5, 6, 14, 0, 0,
+    PAIR + BONE, 8, 28, 5, 12, 16, 0, 0,
+    PAIR + BONE, 8, 29, 4, 16, 22, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    BURST, 7, 10, 10, 6, 1, 0, 0,
+    BURST, 57, 10, 10, 6, 1, 0, 0,
+    PAIR + HOT, 28, 18, 4, 28, 18, 4, 0,
+    PAIR + WHITE, 28, 18, 1, 28, 18, 1, 0,
+    GLOW, 32, 18, 24, 26, HOT, 0, 0,
+    ART_WHEN, ART_DEAD, 0, 0, 0, 0, 0, 0,
+    DISC + GORE, 32, 58, 126, 24, 0, 0, 0,
+    TURN + DEEP, 44, 22, 38, 54, 10, 52, 9,
+    TURN + DEEP, 54, 10, 52, 62, 3, 60, 10,
+    ART_VEIL, 30, 54, 100, 40, 0, 0, 0,
+    LIMB + BONE, 12, 56, 6, 3, 49, 0, 0,
+    LIMB + BONE, 13, 56, 6, 8, 46, 0, 0,
+    LIMB + BONE, 15, 56, 6, 15, 46, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    BALL + BONE, 41, 52, 32, 26, 0, 0, 0,
+    LIMB + INK, 37, 50, 5, 38, 52, 5, 0,
+    LIMB + INK, 44, 53, 5, 45, 54, 5, 0,
+    LIMB + GORE, 37, 53, 1, 34, 59, 1, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Ember pot
+    TURN + LEATHER, 44, 25, 39, 48, 21, 43, 0,
+    TURN + LEATHER, 48, 21, 43, 56, 21, 43, 0,
+    TURN + LEATHER, 56, 21, 43, 62, 26, 38, 0,
+    LIMB + BRIAR, 25, 43, 6, 39, 43, 6, 0,
+    LIMB + BRASS, 22, 52, 2, 42, 52, 2, 0,
+    BALL + ART_BASALT, 28, 41, 13, 11, 0, 0, 0,
+    BALL + ART_BASALT, 35, 40, 14, 12, 0, 0, 0,
+    BALL + ART_BASALT, 32, 37, 13, 11, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + AMBER, 27, 41, 0, 30, 39, 0, 0,
+    LIMB + HOT, 34, 40, 1, 37, 41, 1, 0,
+    LIMB + AMBER, 31, 36, 0, 33, 38, 0, 0,
+    GLOW, 32, 38, 12, 14, HOT, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Storm jar
+    BALL + DUSK, 32, 51, 42, 44, 0, 0, 0,
+    LIMB + STEEL, 25, 60, 6, 39, 60, 6, 0,
+    LIMB + BRASS, 26, 40, 8, 38, 40, 8, 0,
+    LIMB + BRASS, 32, 36, 6, 32, 38, 6, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + ART_STORM, 33, 43, 2, 28, 50, 2, 0,
+    LIMB + ART_STORM, 28, 50, 2, 36, 51, 2, 0,
+    LIMB + ART_STORM, 36, 51, 2, 31, 58, 1, 0,
+    LIMB + WHITE, 28, 50, 0, 36, 51, 0, 0,
+    GLOW, 32, 51, 12, 34, ART_STORM, 0, 0,
+    LIMB + WHITE, 25, 47, 1, 25, 51, 1, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Thurible pickup
+    PIPE + BONE, 16, 56, 32, 22, 3, 0, 64,
+    LIMB + BONE, 20, 51, 3, 36, 35, 3, 0,
+    LIMB + BONE, 48, 48, 3, 36, 35, 3, 0,
+    BALL + BRONZE, 38, 52, 46, 42, 0, 0, 0,
+    TURN + BRONZE, 38, 36, 40, 44, 32, 44, 0,
+    LIMB + BRASS, 27, 51, 6, 49, 51, 6, 0,
+    LIMB + BRASS, 33, 62, 5, 43, 62, 5, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + AMBER, 33, 47, 2, 34, 44, 1, 0,
+    LIMB + AMBER, 38, 47, 2, 38, 43, 1, 0,
+    LIMB + AMBER, 43, 47, 2, 42, 44, 1, 0,
+    GLOW, 38, 46, 12, 30, AMBER, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Storm Lantern pickup
+    PIPE + BRASS, 32, 30, 26, 24, 4, 32, 64,
+    TURN + BRASS, 28, 29, 35, 36, 22, 42, 0,
+    TURN + DUSK, 37, 23, 41, 55, 23, 41, 0,
+    TURN + BRASS, 55, 21, 43, 62, 19, 45, 0,
+    LIMB + ART_STORM, 33, 37, 3, 28, 45, 3, 0,
+    LIMB + ART_STORM, 28, 45, 3, 36, 47, 3, 0,
+    LIMB + ART_STORM, 36, 47, 3, 31, 54, 3, 0,
+    LIMB + WHITE, 28, 45, 0, 36, 47, 0, 0,
+    GLOW, 32, 46, 14, 30, ART_STORM, 0, 0,
+    PAIR + BRASS, 23, 36, 4, 23, 55, 4, 0,
+    PAIR + BRASS, 28, 36, 2, 28, 55, 2, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Burning coal
+    BURST, 32, 32, 21, 9, 0, 0, 0,
+    BALL + ART_BASALT, 32, 32, 36, 34, 0, 0, 0,
+    LIMB + AMBER, 26, 29, 2, 32, 32, 2, 0,
+    LIMB + AMBER, 32, 32, 2, 30, 38, 1, 0,
+    LIMB + AMBER, 32, 32, 2, 38, 29, 1, 0,
+    LIMB + PALE, 31, 31, 1, 33, 32, 1, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Explosion
+    BALL + SMOKE, 14, 18, 44, 40, 0, 0, 0,
+    BALL + SMOKE, 50, 17, 44, 42, 0, 0, 0,
+    BALL + SMOKE, 12, 45, 40, 40, 0, 0, 0,
+    BALL + SMOKE, 51, 47, 42, 40, 0, 0, 0,
+    BALL + SMOKE, 32, 10, 40, 34, 0, 0, 0,
+    BALL + SMOKE, 32, 54, 44, 34, 0, 0, 0,
+    BURST, 32, 32, 34, 11, 0, 0, 0,
+    BURST, 32, 32, 21, 7, 0, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Lightning spark
+    LIMB + ART_STORM, 32, 32, 6, 22, 24, 4, 0,
+    LIMB + ART_STORM, 22, 24, 4, 20, 13, 1, 0,
+    LIMB + ART_STORM, 32, 32, 6, 43, 25, 4, 0,
+    LIMB + ART_STORM, 43, 25, 4, 53, 27, 1, 0,
+    LIMB + ART_STORM, 32, 32, 6, 38, 43, 4, 0,
+    LIMB + ART_STORM, 38, 43, 4, 34, 54, 1, 0,
+    LIMB + ART_STORM, 32, 32, 6, 21, 38, 4, 0,
+    LIMB + ART_STORM, 21, 38, 4, 11, 36, 1, 0,
+    LIMB + WHITE, 32, 32, 3, 22, 24, 1, 0,
+    LIMB + WHITE, 32, 32, 3, 43, 25, 1, 0,
+    LIMB + WHITE, 32, 32, 3, 38, 43, 1, 0,
+    LIMB + WHITE, 32, 32, 3, 21, 38, 1, 0,
+    DISC + ART_STORM, 32, 32, 26, 26, 0, 0, 0,
+    DISC + WHITE, 32, 32, 18, 18, 0, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Ink Scribe
+    ART_WHEN, ART_LIVE, 0, 254, 0, 0, 0, 0,
+    BALL + INK, 27, 61, 16, 8, 0, 0, 0,
+    BALL + LEATHER, 27, 61, 14, 7, 0, 0, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 254, 0, 0, 0,
+    BALL + LEATHER, 37, 61, 14, 7, 0, 0, 0,
+    ART_WHEN, ART_LIVE, 1, 0, 0, 0, 0, 0,
+    TURN + SLATE, 40, 26, 38, 60, 20, 44, 8,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    TURN + SLATE, 22, 21, 43, 27, 22, 42, 5,
+    TURN + SLATE, 27, 22, 42, 40, 26, 38, 5,
+    TURN + BONE, 24, 30, 34, 38, 31, 33, 0,
+    LIMB + LEATHER, 26, 40, 4, 38, 40, 4, 0,
+    BALL + BRASS, 32, 40, 8, 8, 0, 0, 0,
+    LIMB + BRASS, 32, 28, 2, 32, 28, 2, 0,
+    LIMB + BRASS, 32, 32, 2, 32, 32, 2, 0,
+    LIMB + BRASS, 32, 36, 2, 32, 36, 2, 0,
+    PAIR + BRASS, 26, 24, 2, 28, 38, 2, 0,
+    PAIR + BRASS, 25, 42, 2, 21, 59, 2, 0,
+    LIMB + LEATHER, 27, 42, 9, 26, 49, 9, 0,
+    LIMB + BONE, 25, 43, 2, 28, 43, 2, 0,
+    LIMB + BRASS, 26, 46, 3, 27, 46, 3, 0,
+    LIMB + INK, 34, 44, 3, 34, 54, 1, 0,
+    LIMB + INK, 37, 45, 2, 38, 57, 1, 0,
+    LIMB + INK, 31, 43, 2, 31, 50, 1, 0,
+    ART_WHEN, ART_CALM, 0, 1, 255, 0, 0, 0,
+    PAIR + SLATE, 21, 25, 13, 13, 35, 9, 0,
+    PAIR + SLATE, 13, 35, 9, 17, 42, 8, 0,
+    PAIR + PALE, 17, 43, 6, 17, 44, 6, 0,
+    PAIR + BONE, 15, 44, 3, 8, 57, 0, 0,
+    PAIR + BONE, 16, 45, 3, 13, 60, 0, 0,
+    PAIR + BONE, 18, 45, 3, 18, 60, 0, 0,
+    PAIR + BONE, 19, 44, 3, 23, 56, 0, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    PAIR + SLATE, 21, 25, 13, 11, 27, 9, 0,
+    PAIR + SLATE, 11, 27, 9, 9, 19, 8, 0,
+    PAIR + PALE, 9, 18, 6, 9, 17, 6, 0,
+    PAIR + BONE, 7, 17, 3, 1, 6, 0, 0,
+    PAIR + BONE, 8, 16, 3, 6, 1, 0, 0,
+    PAIR + BONE, 10, 16, 3, 12, 1, 0, 0,
+    PAIR + BONE, 11, 17, 3, 18, 6, 0, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    DISC + BONE, 32, 23, 50, 15, 0, 0, 0,
+    DISC + WHITE, 32, 22, 42, 9, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    BALL + BONE, 32, 14, 27, 34, 0, 0, 0,
+    LIMB + BONE, 34, 6, 1, 48, 2, 1, 0,
+    LIMB + PALE, 39, 3, 5, 47, 1, 2, 0,
+    TURN + GLASS, 4, 27, 37, 9, 24, 40, 0,
+    TURN + BRASS, 2, 28, 36, 4, 28, 36, 0,
+    LIMB + INK, 26, 5, 2, 25, 11, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    PAIR + BRASS, 28, 14, 11, 28, 14, 11, 0,
+    PAIR + INK, 28, 14, 8, 28, 14, 8, 0,
+    LIMB + INK, 30, 20, 1, 34, 20, 1, 0,
+    LIMB + INK, 27, 15, 2, 26, 21, 0, 0,
+    LIMB + INK, 37, 15, 2, 38, 24, 0, 0,
+    ART_WHEN, ART_OPEN, 0, 0, 0, 0, 0, 0,
+    PAIR + WHITE, 27, 13, 1, 28, 13, 1, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    DISC + INK, 32, 20, 11, 12, 0, 0, 0,
+    LIMB + INK, 32, 21, 4, 32, 32, 2, 0,
+    PAIR + INK, 6, 2, 1, 6, 4, 1, 0,
+    PAIR + INK, 12, 2, 1, 12, 4, 1, 0,
+    ART_WHEN, ART_DEAD, 0, 0, 0, 0, 0, 0,
+    DISC + INK, 31, 61, 118, 9, 0, 0, 0,
+    ROLL + SLATE, 6, 57, 62, 20, 52, 62, 5,
+    ROLL + SLATE, 20, 52, 62, 42, 55, 62, 5,
+    BALL + BONE, 43, 57, 15, 26, 0, 0, 0,
+    BALL + PALE, 50, 57, 24, 22, 0, 0, 0,
+    LIMB + BONE, 26, 55, 3, 18, 43, 0, 0,
+    LIMB + BONE, 28, 54, 3, 25, 41, 0, 0,
+    LIMB + BONE, 30, 54, 3, 32, 42, 0, 0,
+    LIMB + BONE, 32, 55, 3, 39, 45, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + BRASS, 51, 56, 8, 51, 56, 8, 0,
+    LIMB + INK, 51, 56, 5, 51, 56, 5, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Leech Hound
+    ART_WHEN, ART_LIVE, 3, 0, 0, 0, 0, 0,
+    LIMB + DEEP, 25, 42, 13, 27, 53, 8, 0,
+    LIMB + DEEP, 27, 53, 8, 24, 61, 6, 0,
+    LIMB + DEEP, 47, 42, 13, 51, 52, 8, 0,
+    LIMB + DEEP, 51, 52, 8, 47, 61, 6, 0,
+    ART_WHEN, ART_LIVE, 0, 1, 255, 0, 0, 0,
+    LIMB + OXBLOOD, 50, 36, 10, 58, 27, 6, 0,
+    LIMB + OXBLOOD, 58, 27, 6, 62, 16, 1, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + BONE, 47, 31, 7, 50, 22, 0, 0,
+    LIMB + BONE, 41, 30, 7, 43, 20, 0, 0,
+    LIMB + BONE, 35, 30, 8, 35, 19, 0, 0,
+    LIMB + BONE, 29, 28, 8, 27, 18, 0, 0,
+    LIMB + OXBLOOD, 48, 37, 26, 34, 37, 27, 0,
+    LIMB + OXBLOOD, 34, 37, 27, 24, 33, 28, 0,
+    PIPE + BONE, 47, 38, 16, 26, 2, 44, 74,
+    PIPE + BONE, 41, 38, 16, 26, 2, 44, 74,
+    PIPE + BONE, 35, 38, 16, 28, 2, 44, 74,
+    LIMB + FLESH, 30, 43, 6, 48, 43, 6, 0,
+    LIMB + GORE, 26, 27, 2, 49, 31, 2, 0,
+    BALL + FLESH, 27, 36, 13, 13, 0, 0, 0,
+    BALL + GORE, 27, 36, 7, 7, 0, 0, 0,
+    BALL + FLESH, 44, 34, 8, 8, 0, 0, 0,
+    BALL + AMBER, 44, 34, 4, 4, 0, 0, 0,
+    BALL + FLESH, 38, 42, 7, 6, 0, 0, 0,
+    BALL + AMBER, 38, 42, 3, 3, 0, 0, 0,
+    LIMB + GORE, 33, 45, 2, 33, 50, 1, 0,
+    LIMB + GORE, 41, 45, 2, 41, 52, 1, 0,
+    LIMB + GORE, 24, 28, 2, 28, 41, 1, 0,
+    LIMB + GORE, 51, 33, 2, 53, 41, 1, 0,
+    ART_WHEN, ART_LIVE, 253, 0, 0, 0, 0, 0,
+    LIMB + OXBLOOD, 28, 42, 15, 32, 52, 9, 0,
+    LIMB + OXBLOOD, 32, 52, 9, 29, 61, 7, 0,
+    LIMB + BONE, 28, 61, 3, 24, 62, 0, 0,
+    LIMB + OXBLOOD, 51, 40, 17, 56, 51, 9, 0,
+    LIMB + OXBLOOD, 56, 51, 9, 52, 61, 7, 0,
+    LIMB + BONE, 51, 61, 3, 47, 62, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_CALM, 0, 1, 255, 0, 0, 0,
+    LIMB + OXBLOOD, 22, 32, 26, 15, 31, 28, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    MOUTH, 13, 31, 34, 38, 0, 0, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    LIMB + OXBLOOD, 22, 30, 28, 17, 24, 38, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    MOUTH, 15, 23, 54, 60, 0, 0, 0,
+    LIMB + GORE, 13, 38, 2, 12, 47, 1, 0,
+    LIMB + GORE, 19, 37, 2, 20, 43, 1, 0,
+    ART_WHEN, ART_DEAD, 0, 0, 0, 0, 0, 0,
+    DISC + GORE, 34, 62, 110, 6, 0, 0, 0,
+    LIMB + OXBLOOD, 48, 57, 20, 26, 57, 22, 0,
+    PIPE + BONE, 46, 58, 12, 20, 2, 44, 74,
+    PIPE + BONE, 38, 58, 12, 20, 2, 44, 74,
+    LIMB + OXBLOOD, 50, 58, 10, 62, 61, 2, 0,
+    LIMB + OXBLOOD, 32, 52, 9, 36, 43, 6, 0,
+    LIMB + OXBLOOD, 36, 43, 6, 30, 39, 4, 0,
+    LIMB + OXBLOOD, 48, 53, 9, 53, 44, 6, 0,
+    LIMB + OXBLOOD, 53, 44, 6, 48, 40, 4, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    MOUTH, 17, 56, 38, 26, 0, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Cage Walker
+    ART_WHEN, ART_LIVE, 1, 253, 0, 0, 0, 0,
+    PIPE + STEEL, 24, 48, 7, 11, 3, 0, 64,
+    PIPE + STEEL, 23, 53, 7, 11, 3, 0, 64,
+    LIMB + SLATE, 18, 60, 11, 26, 60, 11, 0,
+    ART_WHEN, ART_LIVE, 1, 0, 253, 0, 0, 0,
+    PIPE + STEEL, 40, 48, 7, 11, 3, 0, 64,
+    PIPE + STEEL, 41, 53, 7, 11, 3, 0, 64,
+    LIMB + SLATE, 38, 60, 11, 46, 60, 11, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    TURN + INK, 12, 23, 41, 42, 19, 45, 0,
+    ART_WHEN, ART_OPEN, 1, 0, 0, 0, 0, 0,
+    BALL + FLESH, 32, 21, 25, 28, 0, 0, 0,
+    LIMB + FLESH, 32, 26, 9, 32, 40, 14, 0,
+    PAIR + FLESH, 28, 30, 7, 23, 38, 5, 0,
+    PAIR + FLESH, 23, 38, 5, 22, 29, 4, 0,
+    PAIR + INK, 29, 20, 5, 29, 21, 5, 0,
+    PAIR + AMBER, 29, 20, 2, 29, 20, 2, 0,
+    LIMB + INK, 30, 26, 1, 34, 26, 1, 0,
+    PAIR + INK, 29, 33, 0, 31, 34, 0, 0,
+    PAIR + INK, 29, 37, 0, 31, 38, 0, 0,
+    ART_WHEN, ART_HURT, 0, 0, 0, 0, 0, 0,
+    BALL + FLESH, 32, 27, 27, 26, 0, 0, 0,
+    LIMB + FLESH, 32, 33, 12, 32, 40, 16, 0,
+    PAIR + HOT, 28, 26, 1, 30, 27, 1, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    DISC + INK, 32, 26, 10, 14, 0, 0, 0,
+    GLOW, 32, 24, 18, 30, HOT, 0, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    PIPE + STEEL, 32, 5, 13, 13, 4, 0, 64,
+    TURN + STEEL, 8, 30, 34, 12, 21, 43, 0,
+    PAIR + STEEL, 22, 13, 4, 17, 26, 4, 0,
+    PAIR + STEEL, 17, 26, 4, 20, 43, 4, 0,
+    PAIR + STEEL, 27, 12, 3, 25, 26, 3, 0,
+    PAIR + STEEL, 25, 26, 3, 27, 43, 3, 0,
+    LIMB + STEEL, 32, 12, 3, 32, 43, 3, 0,
+    LIMB + BRIAR, 16, 27, 4, 48, 27, 4, 0,
+    LIMB + STEEL, 21, 13, 5, 43, 13, 5, 0,
+    TURN + STEEL, 41, 18, 46, 45, 20, 44, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_CALM, 0, 2, 254, 0, 0, 0,
+    PIPE + STEEL, 12, 23, 9, 9, 3, 0, 64,
+    PIPE + STEEL, 9, 28, 8, 12, 3, 0, 64,
+    PIPE + STEEL, 8, 34, 8, 12, 3, 0, 64,
+    LIMB + BRIAR, 8, 39, 8, 8, 40, 8, 0,
+    PAIR + BONE, 8, 41, 3, 4, 48, 0, 0,
+    PAIR + BONE, 8, 41, 3, 11, 48, 0, 0,
+    PIPE + STEEL, 52, 23, 9, 9, 3, 0, 64,
+    PIPE + STEEL, 55, 28, 8, 12, 3, 0, 64,
+    PIPE + STEEL, 56, 34, 8, 12, 3, 0, 64,
+    LIMB + BRIAR, 56, 39, 8, 56, 40, 8, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    PIPE + STEEL, 12, 22, 9, 9, 3, 0, 64,
+    PIPE + STEEL, 8, 18, 9, 11, 3, 0, 64,
+    PIPE + STEEL, 7, 12, 8, 11, 3, 0, 64,
+    PIPE + STEEL, 52, 22, 9, 9, 3, 0, 64,
+    PIPE + STEEL, 56, 18, 9, 11, 3, 0, 64,
+    PIPE + STEEL, 57, 12, 8, 11, 3, 0, 64,
+    PAIR + BRIAR, 7, 7, 9, 7, 6, 9, 0,
+    PAIR + BONE, 6, 6, 4, 1, 1, 0, 0,
+    PAIR + BONE, 8, 6, 4, 13, 1, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_DEAD, 0, 0, 0, 0, 0, 0,
+    ROLL + INK, 14, 46, 60, 46, 44, 60, 0,
+    BALL + FLESH, 30, 54, 22, 20, 0, 0, 0,
+    LIMB + FLESH, 36, 57, 9, 46, 58, 8, 0,
+    LIMB + INK, 27, 53, 2, 28, 54, 2, 0,
+    LIMB + INK, 32, 54, 2, 33, 55, 2, 0,
+    LIMB + STEEL, 12, 48, 5, 12, 60, 5, 0,
+    LIMB + STEEL, 48, 43, 5, 50, 61, 5, 0,
+    LIMB + STEEL, 12, 47, 4, 48, 43, 4, 0,
+    LIMB + STEEL, 12, 54, 3, 49, 51, 3, 0,
+    LIMB + STEEL, 12, 61, 4, 50, 61, 4, 0,
+    LIMB + STEEL, 24, 45, 3, 24, 61, 3, 0,
+    LIMB + STEEL, 37, 44, 3, 38, 61, 3, 0,
+    PIPE + STEEL, 7, 57, 12, 12, 4, 0, 64,
+    PIPE + STEEL, 55, 60, 12, 7, 3, 0, 64,
+    PIPE + STEEL, 60, 58, 8, 11, 3, 0, 64,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Moth Vicar
+    ART_WHEN, ART_WALKA, 0, 0, 0, 0, 0, 0,
+    PAIR + BARK, 25, 33, 20, 18, 47, 16, 0,
+    PAIR + BARK, 24, 32, 22, 9, 42, 18, 0,
+    PAIR + BRIAR, 25, 26, 20, 5, 27, 14, 0,
+    PAIR + BRIAR, 24, 22, 24, 11, 13, 34, 0,
+    PAIR + BRIAR, 24, 18, 12, 5, 4, 7, 0,
+    PAIR + BONE, 24, 24, 2, 11, 16, 0, 0,
+    PAIR + BONE, 24, 27, 2, 7, 27, 0, 0,
+    PAIR + BONE, 24, 31, 2, 12, 39, 0, 0,
+    PAIR + AMBER, 6, 27, 4, 6, 27, 4, 0,
+    ART_WHEN, ART_REST, 0, 0, 0, 0, 0, 0,
+    PAIR + BARK, 25, 34, 20, 21, 51, 16, 0,
+    PAIR + BARK, 24, 34, 22, 12, 48, 18, 0,
+    PAIR + BRIAR, 25, 28, 20, 5, 37, 14, 0,
+    PAIR + BRIAR, 24, 24, 24, 10, 23, 34, 0,
+    PAIR + BRIAR, 24, 20, 12, 4, 13, 7, 0,
+    PAIR + BONE, 24, 24, 2, 10, 26, 0, 0,
+    PAIR + BONE, 24, 27, 2, 6, 37, 0, 0,
+    PAIR + BONE, 24, 31, 2, 11, 49, 0, 0,
+    PAIR + AMBER, 5, 37, 4, 5, 37, 4, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    PAIR + BARK, 25, 33, 20, 17, 48, 16, 0,
+    PAIR + BARK, 24, 32, 22, 7, 43, 18, 0,
+    PAIR + BRIAR, 25, 26, 22, 4, 26, 15, 0,
+    PAIR + BRIAR, 24, 21, 26, 11, 11, 36, 0,
+    PAIR + BRIAR, 24, 16, 12, 5, 3, 9, 0,
+    PAIR + BONE, 24, 24, 2, 11, 15, 0, 0,
+    PAIR + BONE, 24, 27, 2, 7, 26, 0, 0,
+    PAIR + BONE, 24, 31, 2, 12, 38, 0, 0,
+    PAIR + AMBER, 6, 26, 4, 6, 26, 4, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_WALKA, 0, 0, 0, 0, 0, 0,
+    PAIR + BONE, 11, 12, 21, 11, 12, 21, 0,
+    PAIR + OXBLOOD, 11, 12, 15, 11, 12, 15, 0,
+    PAIR + INK, 11, 12, 8, 11, 12, 8, 0,
+    PAIR + BRASS, 11, 41, 7, 18, 45, 6, 0,
+    ART_WHEN, ART_REST, 0, 0, 0, 0, 0, 0,
+    PAIR + BONE, 10, 22, 19, 10, 22, 19, 0,
+    PAIR + OXBLOOD, 10, 22, 14, 10, 22, 14, 0,
+    PAIR + INK, 10, 22, 7, 10, 22, 7, 0,
+    PAIR + BRASS, 13, 47, 7, 20, 49, 6, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    PAIR + PALE, 11, 10, 22, 11, 10, 22, 0,
+    PAIR + HOT, 11, 10, 16, 11, 10, 16, 0,
+    PAIR + INK, 11, 10, 8, 11, 10, 8, 0,
+    PAIR + BRASS, 9, 42, 7, 17, 46, 6, 0,
+    GLOW, 11, 10, 11, 26, AMBER, 0, 0,
+    GLOW, 53, 10, 11, 26, AMBER, 0, 0,
+    ART_WHEN, ART_LIVE, 0, 2, 254, 0, 0, 0,
+    TURN + ROBE, 24, 25, 39, 40, 25, 39, 6,
+    TURN + ROBE, 40, 25, 39, 55, 21, 43, 9,
+    TURN + ROBE, 55, 21, 43, 59, 29, 35, 5,
+    PAIR + BRASS, 29, 25, 6, 28, 51, 7, 0,
+    PAIR + OXBLOOD, 28, 42, 4, 28, 46, 4, 0,
+    LIMB + BRASS, 32, 40, 3, 32, 54, 3, 0,
+    LIMB + BRASS, 29, 44, 3, 35, 44, 3, 0,
+    BALL + GORE, 32, 44, 6, 6, 0, 0, 0,
+    PAIR + BRASS, 25, 28, 2, 22, 57, 2, 0,
+    BALL + BONE, 32, 24, 48, 20, 0, 0, 0,
+    PAIR + BONE, 23, 23, 6, 18, 27, 0, 0,
+    PAIR + BONE, 25, 27, 6, 21, 32, 0, 0,
+    PAIR + BONE, 29, 28, 6, 27, 34, 0, 0,
+    LIMB + BONE, 32, 28, 6, 32, 35, 0, 0,
+    PAIR + BONE, 25, 31, 6, 30, 37, 4, 0,
+    PAIR + BONE, 30, 11, 2, 25, 2, 1, 0,
+    PAIR + BONE, 25, 2, 2, 19, 1, 0, 0,
+    PAIR + BONE, 28, 7, 1, 22, 6, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    BALL + SMOKE, 32, 16, 27, 28, 0, 0, 0,
+    PAIR + INK, 27, 15, 11, 27, 16, 11, 0,
+    PAIR + HOT, 26, 14, 7, 27, 16, 7, 0,
+    PAIR + INK, 27, 16, 3, 28, 17, 3, 0,
+    PAIR + BONE, 30, 21, 3, 29, 26, 0, 0,
+    GLOW, 27, 15, 6, 36, HOT, 0, 0,
+    GLOW, 37, 15, 6, 36, HOT, 0, 0,
+    LIMB + BRASS, 32, 21, 3, 32, 25, 1, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_OPEN, 0, 2, 254, 0, 0, 0,
+    PAIR + TEAL, 26, 14, 3, 26, 14, 3, 0,
+    ART_WHEN, ART_HURT, 0, 0, 0, 0, 0, 0,
+    PAIR + HOT, 25, 16, 1, 29, 16, 1, 0,
+    ART_WHEN, ART_DEAD, 0, 0, 0, 0, 0, 0,
+    LIMB + BRIAR, 26, 57, 14, 11, 52, 30, 0,
+    LIMB + BARK, 36, 57, 14, 50, 50, 26, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + BONE, 11, 52, 18, 11, 52, 18, 0,
+    LIMB + OXBLOOD, 11, 52, 12, 11, 52, 12, 0,
+    LIMB + INK, 11, 52, 6, 11, 52, 6, 0,
+    ROLL + ROBE, 22, 54, 62, 48, 55, 62, 5,
+    LIMB + BRASS, 24, 59, 4, 46, 59, 4, 0,
+    BALL + SMOKE, 53, 57, 20, 20, 0, 0, 0,
+    LIMB + BONE, 55, 53, 1, 61, 46, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + INK, 54, 57, 6, 54, 57, 6, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Salt Pilgrim
+    ART_WHEN, ART_LIVE, 2, 5, 0, 0, 0, 0,
+    TURN + WATER, 4, 37, 37, 12, 30, 41, 0,
+    TURN + WATER, 12, 30, 41, 60, 26, 46, 0,
+    TURN + GLASS, 14, 10, 10, 22, 9, 18, 0,
+    TURN + GLASS, 22, 9, 18, 60, 17, 31, 0,
+    TURN + GLASS, 11, 53, 53, 20, 45, 53, 0,
+    TURN + GLASS, 20, 45, 53, 60, 36, 47, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    TURN + BONE, 9, 23, 23, 16, 19, 27, 0,
+    TURN + BONE, 16, 19, 27, 60, 22, 34, 0,
+    LIMB + WHITE, 34, 12, 1, 31, 40, 1, 0,
+    LIMB + WHITE, 12, 22, 1, 21, 50, 1, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + FLESH, 32, 29, 21, 31, 41, 13, 0,
+    LIMB + FLESH, 24, 28, 9, 17, 37, 6, 0,
+    LIMB + FLESH, 17, 37, 6, 19, 44, 1, 0,
+    LIMB + FLESH, 28, 44, 5, 27, 53, 0, 0,
+    LIMB + FLESH, 34, 44, 4, 35, 50, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    PAIR + BARK, 27, 31, 0, 31, 33, 0, 0,
+    PAIR + BARK, 27, 35, 0, 31, 37, 0, 0,
+    PAIR + BARK, 28, 39, 0, 31, 40, 0, 0,
+    BALL + FLESH, 30, 19, 25, 30, 0, 0, 0,
+    TURN + WATER, 9, 36, 36, 14, 32, 38, 0,
+    TURN + WATER, 14, 32, 38, 21, 32, 37, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + INK, 26, 19, 5, 26, 20, 5, 0,
+    LIMB + INK, 32, 19, 5, 32, 20, 5, 0,
+    LIMB + TEAL, 25, 23, 1, 23, 41, 0, 0,
+    LIMB + TEAL, 33, 23, 1, 36, 47, 0, 0,
+    LIMB + TEAL, 40, 24, 1, 38, 40, 0, 0,
+    LIMB + INK, 38, 40, 0, 42, 48, 0, 0,
+    LIMB + INK, 15, 33, 0, 20, 39, 0, 0,
+    LIMB + INK, 20, 39, 0, 18, 47, 0, 0,
+    ART_WHEN, ART_CALM, 2, 5, 0, 0, 0, 0,
+    LIMB + INK, 28, 25, 1, 31, 25, 1, 0,
+    ART_WHEN, ART_CALM, 1, 2, 254, 0, 0, 0,
+    LIMB + WATER, 40, 28, 14, 50, 34, 15, 0,
+    LIMB + WATER, 47, 40, 9, 44, 27, 0, 0,
+    LIMB + GLASS, 53, 38, 10, 54, 23, 0, 0,
+    LIMB + WATER, 58, 41, 9, 62, 29, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    TURN + WATER, 33, 47, 60, 37, 44, 62, 0,
+    TURN + BONE, 38, 44, 62, 49, 45, 62, 0,
+    TURN + GLASS, 49, 45, 62, 54, 49, 58, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + INK, 49, 43, 0, 49, 50, 0, 0,
+    LIMB + INK, 53, 43, 0, 53, 51, 0, 0,
+    LIMB + INK, 57, 43, 0, 57, 50, 0, 0,
+    LIMB + TEAL, 47, 38, 1, 46, 46, 0, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    DISC + INK, 29, 26, 9, 12, 0, 0, 0,
+    LIMB + WATER, 40, 28, 14, 51, 22, 16, 0,
+    LIMB + GLASS, 44, 12, 11, 34, 7, 0, 0,
+    LIMB + WATER, 58, 18, 11, 62, 31, 0, 0,
+    LIMB + WATER, 45, 18, 9, 36, 17, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    TURN + WATER, 0, 44, 59, 5, 40, 62, 0,
+    TURN + BONE, 6, 40, 62, 20, 41, 62, 0,
+    TURN + GLASS, 20, 41, 62, 26, 46, 57, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + INK, 46, 12, 1, 46, 21, 1, 0,
+    LIMB + INK, 51, 12, 1, 51, 22, 1, 0,
+    LIMB + INK, 56, 12, 1, 56, 21, 1, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    PAIR + WATER, 6, 61, 9, 2, 51, 0, 0,
+    PAIR + BONE, 11, 61, 12, 8, 47, 0, 0,
+    PAIR + ART_CORAL, 16, 61, 9, 14, 52, 0, 0,
+    PAIR + WATER, 21, 61, 11, 22, 50, 0, 0,
+    PAIR + BONE, 27, 61, 10, 28, 54, 0, 0,
+    LIMB + ART_CORAL, 32, 61, 8, 33, 55, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_DEAD, 0, 0, 0, 0, 0, 0,
+    DISC + VERDIGRIS, 32, 61, 122, 8, 0, 0, 0,
+    LIMB + WATER, 14, 59, 16, 5, 44, 0, 0,
+    LIMB + GLASS, 24, 58, 16, 20, 40, 0, 0,
+    LIMB + WATER, 38, 58, 14, 46, 43, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + FLESH, 22, 57, 13, 34, 57, 14, 0,
+    BALL + FLESH, 40, 55, 26, 23, 0, 0, 0,
+    TURN + WATER, 49, 49, 60, 52, 47, 62, 0,
+    TURN + BONE, 53, 47, 62, 62, 46, 62, 0,
+    PAIR + BONE, 7, 61, 10, 3, 54, 0, 0,
+    LIMB + ART_CORAL, 16, 61, 8, 14, 54, 0, 0,
+    LIMB + WHITE, 28, 61, 9, 30, 54, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + INK, 38, 55, 4, 38, 55, 4, 0,
+    LIMB + INK, 43, 56, 4, 43, 56, 4, 0,
+    LIMB + INK, 51, 55, 0, 51, 61, 0, 0,
+    LIMB + INK, 56, 55, 0, 56, 61, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Drain Toad
+    ART_WHEN, ART_LIVE, 0, 255, 0, 0, 0, 0,
+    LIMB + MOSS, 13, 48, 27, 9, 54, 20, 0,
+    LIMB + MOSS, 6, 61, 8, 17, 61, 8, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 255, 0, 0, 0,
+    LIMB + MOSS, 51, 48, 27, 55, 54, 20, 0,
+    LIMB + MOSS, 47, 61, 8, 58, 61, 8, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    BALL + MOSS, 32, 43, 90, 76, 0, 0, 0,
+    BALL + MOSS, 32, 29, 78, 44, 0, 0, 0,
+    PAIR + MOSS, 19, 20, 19, 19, 21, 19, 0,
+    BALL + ART_SEA, 14, 33, 10, 8, 0, 0, 0,
+    BALL + ART_SEA, 50, 36, 11, 9, 0, 0, 0,
+    BALL + ART_SEA, 45, 27, 6, 5, 0, 0, 0,
+    BALL + ART_SEA, 24, 23, 6, 5, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    PIPE + BRONZE, 32, 48, 52, 46, 8, 0, 64,
+    STAIN, VERDIGRIS, 52, 0, 0, 0, 0, 0,
+    DISC + INK, 32, 48, 44, 38, 0, 0, 0,
+    GLOW, 32, 53, 13, 50, TEAL, 0, 0,
+    LIMB + STEEL, 32, 38, 4, 32, 58, 4, 0,
+    PAIR + STEEL, 26, 39, 4, 26, 57, 4, 0,
+    LIMB + STEEL, 21, 48, 4, 43, 48, 4, 0,
+    ART_WHEN, ART_OPEN, 0, 0, 0, 0, 0, 0,
+    PAIR + AMBER, 19, 19, 12, 19, 19, 12, 0,
+    PAIR + INK, 17, 19, 3, 21, 19, 3, 0,
+    ART_WHEN, ART_HURT, 0, 0, 0, 0, 0, 0,
+    PAIR + INK, 16, 18, 2, 22, 20, 2, 0,
+    ART_WHEN, ART_CALM, 0, 0, 0, 0, 0, 0,
+    PIPE + INK, 32, 36, 72, 34, 3, 35, 61,
+    PAIR + INK, 30, 25, 1, 30, 26, 1, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    DISC + INK, 32, 30, 66, 28, 0, 0, 0,
+    DISC + GORE, 32, 32, 46, 16, 0, 0, 0,
+    LIMB + FLESH, 32, 32, 11, 32, 44, 10, 0,
+    LIMB + FLESH, 32, 44, 10, 28, 53, 14, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    GLOW, 32, 53, 15, 30, TEAL, 0, 0,
+    PAIR + VERDIGRIS, 12, 60, 4, 3, 50, 1, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    PAIR + ART_SEA, 18, 53, 13, 15, 59, 9, 0,
+    PAIR + ART_SEA, 15, 61, 5, 21, 62, 4, 0,
+    PAIR + ART_SEA, 14, 61, 5, 11, 62, 4, 0,
+    ART_WHEN, ART_DEAD, 0, 0, 0, 0, 0, 0,
+    DISC + VERDIGRIS, 32, 61, 124, 9, 0, 0, 0,
+    BALL + MOSS, 30, 57, 92, 34, 0, 0, 0,
+    LIMB + MOSS, 12, 55, 15, 7, 45, 6, 0,
+    LIMB + MOSS, 46, 55, 15, 53, 43, 6, 0,
+    BALL + MOSS, 54, 58, 32, 20, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    PIPE + BRONZE, 29, 53, 54, 20, 7, 0, 64,
+    DISC + INK, 29, 53, 46, 13, 0, 0, 0,
+    LIMB + STEEL, 20, 53, 3, 38, 53, 3, 0,
+    LIMB + STEEL, 25, 50, 3, 25, 56, 3, 0,
+    LIMB + STEEL, 33, 50, 3, 33, 56, 3, 0,
+    LIMB + INK, 53, 55, 2, 57, 57, 2, 0,
+    LIMB + INK, 57, 55, 2, 53, 57, 2, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Tallow Twins
+    ART_WHEN, ART_LIVE, 0, 254, 0, 0, 0, 0,
+    LIMB + BONE, 22, 48, 17, 18, 60, 14, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 254, 0, 0, 0,
+    LIMB + BONE, 42, 48, 17, 46, 60, 14, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    LIMB + BONE, 32, 46, 18, 32, 60, 13, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    PAIR + BONE, 23, 30, 30, 26, 45, 30, 0,
+    ART_WHEN, ART_CALM, 0, 2, 254, 0, 0, 0,
+    LIMB + BONE, 16, 28, 14, 7, 38, 11, 0,
+    LIMB + BONE, 7, 38, 11, 9, 50, 12, 0,
+    LIMB + BONE, 48, 28, 14, 57, 38, 11, 0,
+    LIMB + BONE, 57, 38, 11, 55, 50, 12, 0,
+    PAIR + BONE, 7, 52, 4, 6, 57, 1, 0,
+    PAIR + BONE, 11, 52, 4, 11, 58, 1, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    PAIR + BONE, 16, 28, 14, 6, 25, 11, 0,
+    PAIR + BONE, 6, 25, 11, 5, 13, 12, 0,
+    PAIR + BONE, 4, 12, 4, 2, 6, 1, 0,
+    PAIR + BONE, 7, 12, 4, 9, 6, 1, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + BONE, 20, 25, 17, 19, 16, 22, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + PALE, 43, 27, 17, 44, 19, 21, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    PAIR + INK, 31, 32, 0, 30, 46, 0, 0,
+    LIMB + GORE, 26, 38, 2, 38, 40, 2, 0,
+    LIMB + GORE, 28, 36, 1, 27, 41, 1, 0,
+    LIMB + GORE, 32, 37, 1, 31, 42, 1, 0,
+    LIMB + GORE, 36, 38, 1, 35, 42, 1, 0,
+    PAIR + PALE, 17, 32, 4, 18, 43, 3, 0,
+    PAIR + PALE, 25, 45, 4, 24, 54, 3, 0,
+    PAIR + INK, 16, 35, 1, 25, 37, 0, 0,
+    PAIR + INK, 17, 39, 1, 25, 41, 0, 0,
+    PAIR + INK, 19, 43, 1, 25, 45, 0, 0,
+    PIPE + STEEL, 26, 29, 8, 6, 3, 0, 64,
+    PIPE + STEEL, 31, 31, 8, 6, 3, 0, 64,
+    PIPE + STEEL, 36, 31, 8, 6, 3, 0, 64,
+    PIPE + BRASS, 20, 26, 17, 6, 5, 0, 32,
+    PIPE + BRASS, 43, 29, 17, 6, 5, 0, 32,
+    LIMB + BONE, 14, 12, 5, 13, 21, 3, 0,
+    LIMB + BONE, 24, 13, 4, 25, 19, 3, 0,
+    LIMB + PALE, 49, 15, 5, 50, 24, 3, 0,
+    LIMB + INK, 16, 15, 7, 16, 17, 6, 0,
+    LIMB + INK, 22, 15, 7, 22, 17, 6, 0,
+    LIMB + INK, 41, 18, 7, 41, 20, 6, 0,
+    LIMB + INK, 47, 18, 7, 47, 20, 6, 0,
+    LIMB + BONE, 13, 13, 4, 18, 15, 3, 0,
+    LIMB + BONE, 25, 13, 4, 20, 15, 3, 0,
+    LIMB + BONE, 38, 16, 4, 43, 18, 3, 0,
+    LIMB + BONE, 50, 16, 4, 45, 18, 3, 0,
+    LIMB + INK, 19, 10, 1, 19, 8, 1, 0,
+    LIMB + INK, 44, 13, 1, 44, 11, 1, 0,
+    ART_WHEN, ART_CALM, 0, 0, 0, 0, 0, 0,
+    DISC + INK, 19, 23, 13, 10, 0, 0, 0,
+    DISC + INK, 44, 26, 13, 10, 0, 0, 0,
+    LIMB + BONE, 17, 21, 2, 17, 22, 0, 0,
+    LIMB + BONE, 19, 21, 2, 19, 23, 0, 0,
+    LIMB + BONE, 21, 21, 2, 21, 22, 0, 0,
+    LIMB + BONE, 42, 24, 2, 42, 25, 0, 0,
+    LIMB + BONE, 44, 24, 2, 44, 26, 0, 0,
+    LIMB + BONE, 46, 24, 2, 46, 25, 0, 0,
+    ART_WHEN, ART_WALK, 0, 0, 0, 0, 0, 0,
+    FLAME, 19, 10, 11, 6, 0, 0, 0,
+    FLAME, 44, 13, 12, 6, 0, 0, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    DISC + INK, 19, 22, 11, 13, 0, 0, 0,
+    DISC + INK, 44, 25, 11, 13, 0, 0, 0,
+    FLAME, 19, 11, 12, 7, 0, 0, 0,
+    FLAME, 44, 14, 14, 7, 0, 0, 0,
+    FLAME, 5, 8, 8, 4, 0, 0, 0,
+    FLAME, 59, 8, 8, 4, 0, 0, 0,
+    ART_WHEN, ART_OPEN, 0, 0, 0, 0, 0, 0,
+    LIMB + AMBER, 16, 17, 3, 16, 17, 3, 0,
+    LIMB + AMBER, 22, 17, 3, 22, 17, 3, 0,
+    LIMB + AMBER, 41, 20, 3, 41, 20, 3, 0,
+    LIMB + AMBER, 47, 20, 3, 47, 20, 3, 0,
+    GLOW, 19, 11, 12, 20, AMBER, 0, 0,
+    GLOW, 44, 14, 12, 20, AMBER, 0, 0,
+    ART_WHEN, ART_HURT, 0, 0, 0, 0, 0, 0,
+    LIMB + SMOKE, 19, 7, 1, 21, 1, 3, 0,
+    LIMB + SMOKE, 44, 10, 1, 46, 3, 3, 0,
+    ART_WHEN, ART_DEAD, 0, 0, 0, 0, 0, 0,
+    DISC + BONE, 32, 60, 124, 14, 0, 0, 0,
+    BALL + BONE, 32, 58, 80, 22, 0, 0, 0,
+    LIMB + BONE, 18, 54, 18, 16, 52, 18, 0,
+    LIMB + BONE, 34, 56, 9, 37, 45, 6, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    BALL + PALE, 48, 55, 24, 24, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + INK, 14, 52, 3, 14, 53, 3, 0,
+    LIMB + INK, 20, 52, 3, 20, 53, 3, 0,
+    LIMB + INK, 45, 54, 3, 46, 55, 3, 0,
+    LIMB + INK, 51, 54, 3, 50, 55, 3, 0,
+    LIMB + GORE, 28, 57, 2, 40, 58, 2, 0,
+    LIMB + SMOKE, 16, 46, 1, 19, 37, 4, 0,
+    LIMB + SMOKE, 48, 48, 1, 46, 40, 4, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Rope Ringer
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    LIMB + BRIAR, 32, 0, 4, 32, 58, 4, 0,
+    BALL + BRIAR, 32, 57, 15, 13, 0, 0, 0,
+    PAIR + BRIAR, 31, 58, 3, 28, 63, 1, 0,
+    LIMB + BRIAR, 32, 59, 3, 32, 63, 1, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + DEEP, 31, 3, 0, 33, 1, 0, 0,
+    LIMB + DEEP, 31, 7, 0, 33, 5, 0, 0,
+    LIMB + DEEP, 31, 11, 0, 33, 9, 0, 0,
+    ART_WHEN, ART_LIVE, 1, 0, 0, 0, 0, 0,
+    LIMB + FLESH, 29, 38, 9, 16, 44, 7, 0,
+    LIMB + FLESH, 16, 44, 7, 29, 52, 5, 0,
+    LIMB + FLESH, 35, 38, 9, 49, 41, 7, 0,
+    LIMB + FLESH, 49, 41, 7, 35, 49, 5, 0,
+    LIMB + FLESH, 29, 52, 5, 35, 54, 4, 0,
+    LIMB + FLESH, 35, 49, 5, 29, 50, 4, 0,
+    ART_WHEN, ART_CALM, 0, 2, 254, 0, 0, 0,
+    LIMB + FLESH, 26, 24, 9, 18, 15, 6, 0,
+    LIMB + FLESH, 18, 15, 6, 31, 5, 5, 0,
+    LIMB + FLESH, 30, 4, 5, 34, 5, 4, 0,
+    ART_WHEN, ART_CALM, 0, 254, 2, 0, 0, 0,
+    LIMB + FLESH, 38, 24, 9, 51, 27, 6, 0,
+    LIMB + FLESH, 51, 27, 6, 52, 38, 5, 0,
+    TURN + BRONZE, 40, 50, 54, 44, 48, 56, 0,
+    TURN + BRASS, 44, 48, 56, 48, 46, 58, 0,
+    LIMB + BRASS, 52, 49, 4, 52, 50, 4, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    LIMB + FLESH, 26, 24, 9, 16, 17, 6, 0,
+    LIMB + FLESH, 16, 17, 6, 31, 6, 5, 0,
+    LIMB + FLESH, 38, 24, 9, 50, 21, 6, 0,
+    LIMB + FLESH, 50, 21, 6, 57, 13, 5, 0,
+    TURN + BRONZE, 2, 54, 58, 6, 52, 60, 0,
+    TURN + BRASS, 6, 52, 60, 10, 50, 62, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    TURN + FLESH, 21, 25, 39, 31, 28, 36, 0,
+    TURN + LEATHER, 31, 27, 37, 41, 25, 39, 5,
+    PAIR + BARK, 28, 25, 1, 31, 26, 1, 0,
+    PAIR + BARK, 29, 28, 1, 31, 29, 1, 0,
+    LIMB + BRIAR, 26, 33, 4, 38, 33, 4, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    BALL + CLOTH, 32, 15, 30, 36, 0, 0, 0,
+    LIMB + CLOTH, 32, 8, 10, 37, 3, 2, 0,
+    LIMB + BRIAR, 27, 22, 4, 37, 22, 4, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + INK, 32, 11, 0, 32, 20, 0, 0,
+    ART_WHEN, ART_OPEN, 0, 0, 0, 0, 0, 0,
+    LIMB + INK, 28, 15, 6, 28, 15, 6, 0,
+    LIMB + INK, 36, 15, 4, 36, 15, 4, 0,
+    LIMB + AMBER, 28, 15, 3, 28, 15, 3, 0,
+    LIMB + AMBER, 36, 15, 1, 36, 15, 1, 0,
+    ART_WHEN, ART_HURT, 0, 0, 0, 0, 0, 0,
+    PAIR + INK, 26, 14, 2, 29, 16, 2, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    DISC + INK, 32, 20, 14, 9, 0, 0, 0,
+    PAIR + BONE, 31, 18, 1, 31, 19, 1, 0,
+    PIPE + PALE, 56, 7, 30, 26, 1, 10, 26,
+    PIPE + PALE, 56, 9, 38, 32, 1, 10, 26,
+    ART_WHEN, ART_DEAD, 0, 0, 0, 0, 0, 0,
+    PIPE + BRIAR, 13, 58, 38, 14, 4, 0, 64,
+    PIPE + BRIAR, 13, 55, 34, 13, 4, 0, 64,
+    LIMB + FLESH, 22, 59, 9, 42, 59, 10, 0,
+    LIMB + LEATHER, 26, 57, 10, 34, 58, 11, 0,
+    LIMB + FLESH, 26, 57, 7, 30, 46, 5, 0,
+    LIMB + FLESH, 30, 46, 5, 20, 58, 4, 0,
+    LIMB + FLESH, 40, 57, 6, 47, 49, 4, 0,
+    BALL + CLOTH, 49, 57, 24, 20, 0, 0, 0,
+    LIMB + BRASS, 59, 60, 8, 61, 60, 11, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + INK, 47, 56, 2, 49, 58, 2, 0,
+    LIMB + INK, 49, 56, 2, 47, 58, 2, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Storm Kite
+    ART_WHEN, ART_LIVE, 2, 0, 0, 0, 0, 0,
+    LIMB + BRIAR, 32, 44, 2, 28, 50, 2, 0,
+    LIMB + BRIAR, 28, 50, 2, 35, 56, 2, 0,
+    LIMB + BRIAR, 35, 56, 2, 31, 60, 1, 0,
+    BALL + BONE, 31, 60, 12, 11, 0, 0, 0,
+    PAIR + INK, 30, 60, 2, 30, 60, 2, 0,
+    ART_WHEN, ART_LIVE, 254, 0, 0, 0, 0, 0,
+    LIMB + OXBLOOD, 28, 50, 1, 22, 48, 6, 0,
+    LIMB + OXBLOOD, 28, 50, 1, 33, 48, 6, 0,
+    LIMB + OXBLOOD, 35, 56, 1, 29, 57, 6, 0,
+    LIMB + OXBLOOD, 35, 56, 1, 41, 54, 6, 0,
+    ART_WHEN, ART_LIVE, 0, 2, 254, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    PAIR + OXBLOOD, 7, 20, 6, 3, 38, 1, 0,
+    PAIR + OXBLOOD, 12, 26, 6, 9, 44, 1, 0,
+    PAIR + OXBLOOD, 18, 32, 6, 17, 49, 1, 0,
+    PAIR + BONE, 5, 18, 5, 1, 9, 0, 0,
+    PAIR + BONE, 8, 16, 5, 7, 6, 0, 0,
+    TURN + LEATHER, 1, 31, 33, 19, 6, 58, 0,
+    TURN + FLESH, 19, 6, 58, 47, 31, 33, 0,
+    PAIR + BRIAR, 30, 20, 3, 14, 28, 2, 0,
+    PAIR + BRIAR, 30, 24, 3, 21, 37, 2, 0,
+    PAIR + BRIAR, 30, 14, 3, 18, 10, 2, 0,
+    LIMB + LEATHER, 32, 3, 1, 32, 18, 2, 0,
+    PAIR + BONE, 32, 18, 5, 4, 19, 3, 0,
+    LIMB + BONE, 32, 1, 4, 32, 12, 4, 0,
+    PAIR + BONE, 5, 16, 3, 5, 22, 3, 0,
+    PAIR + INK, 13, 16, 0, 15, 12, 0, 0,
+    PAIR + INK, 18, 13, 0, 20, 9, 0, 0,
+    PAIR + INK, 12, 28, 0, 15, 25, 0, 0,
+    PAIR + INK, 17, 33, 0, 20, 30, 0, 0,
+    PAIR + ART_STORM, 8, 20, 2, 5, 28, 1, 0,
+    PAIR + ART_STORM, 5, 28, 1, 8, 33, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    PAIR + INK, 23, 22, 15, 24, 24, 13, 0,
+    LIMB + LEATHER, 32, 21, 6, 32, 28, 9, 0,
+    PAIR + INK, 31, 30, 1, 31, 30, 1, 0,
+    ART_WHEN, ART_OPEN, 0, 2, 254, 0, 0, 0,
+    PAIR + ART_STORM, 23, 24, 9, 23, 24, 9, 0,
+    PAIR + WHITE, 23, 24, 4, 23, 24, 4, 0,
+    PAIR + INK, 23, 23, 1, 23, 25, 1, 0,
+    PAIR + LEATHER, 17, 17, 6, 29, 22, 6, 0,
+    ART_WHEN, ART_HURT, 0, 0, 0, 0, 0, 0,
+    PAIR + HOT, 21, 22, 1, 27, 24, 1, 0,
+    ART_WHEN, ART_CALM, 0, 2, 254, 0, 0, 0,
+    DISC + GORE, 32, 35, 38, 20, 0, 0, 0,
+    DISC + INK, 32, 35, 33, 15, 0, 0, 0,
+    PAIR + BONE, 25, 32, 3, 26, 36, 0, 0,
+    PAIR + BONE, 28, 31, 3, 28, 35, 0, 0,
+    PAIR + BONE, 31, 31, 3, 31, 35, 0, 0,
+    PAIR + BONE, 27, 39, 3, 27, 36, 0, 0,
+    PAIR + BONE, 30, 39, 3, 30, 36, 0, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    DISC + INK, 32, 36, 26, 24, 0, 0, 0,
+    DISC + ART_STORM, 32, 37, 13, 13, 0, 0, 0,
+    DISC + WHITE, 32, 37, 7, 7, 0, 0, 0,
+    PAIR + BONE, 28, 31, 3, 29, 34, 0, 0,
+    PAIR + BONE, 29, 42, 3, 30, 38, 0, 0,
+    PAIR + ART_STORM, 5, 19, 4, 11, 7, 3, 0,
+    PAIR + ART_STORM, 11, 7, 3, 2, 1, 2, 0,
+    PAIR + ART_STORM, 5, 20, 4, 9, 34, 3, 0,
+    PAIR + ART_STORM, 9, 34, 3, 1, 44, 1, 0,
+    PAIR + WHITE, 5, 19, 1, 11, 7, 1, 0,
+    PAIR + WHITE, 5, 20, 1, 9, 34, 1, 0,
+    GLOW, 32, 30, 32, 24, ART_STORM, 0, 0,
+    ART_WHEN, ART_DEAD, 0, 0, 0, 0, 0, 0,
+    ROLL + BRIAR, 4, 57, 62, 22, 48, 62, 0,
+    ROLL + LEATHER, 22, 48, 62, 50, 58, 62, 0,
+    LIMB + BONE, 14, 62, 3, 28, 42, 3, 0,
+    LIMB + BONE, 4, 59, 3, 34, 57, 3, 0,
+    LIMB + BONE, 40, 57, 3, 48, 48, 3, 0,
+    LIMB + BRIAR, 50, 60, 2, 62, 58, 1, 0,
+    LIMB + OXBLOOD, 56, 59, 1, 54, 54, 6, 0,
+    LIMB + OXBLOOD, 57, 59, 1, 61, 54, 6, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + INK, 26, 53, 4, 28, 54, 4, 0,
+    LIMB + INK, 35, 55, 3, 37, 56, 3, 0,
+    LIMB + INK, 28, 60, 2, 36, 60, 2, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Reliquary
+    ART_WHEN, ART_LIVE, 0, 254, 0, 0, 0, 0,
+    LIMB + BRONZE, 14, 48, 13, 9, 54, 10, 0,
+    LIMB + BRONZE, 9, 54, 10, 12, 59, 9, 0,
+    LIMB + BONE, 10, 60, 4, 5, 62, 0, 0,
+    LIMB + BONE, 12, 60, 4, 11, 62, 1, 0,
+    LIMB + BONE, 14, 60, 4, 18, 62, 0, 0,
+    LIMB + BRONZE, 40, 50, 11, 41, 58, 8, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 254, 0, 0, 0,
+    LIMB + BRONZE, 50, 48, 13, 55, 54, 10, 0,
+    LIMB + BRONZE, 55, 54, 10, 52, 59, 9, 0,
+    LIMB + BONE, 54, 60, 4, 59, 62, 0, 0,
+    LIMB + BONE, 52, 60, 4, 53, 62, 1, 0,
+    LIMB + BONE, 50, 60, 4, 46, 62, 0, 0,
+    LIMB + BRONZE, 24, 50, 11, 23, 58, 8, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_CALM, 0, 0, 0, 0, 0, 0,
+    ROLL + INK, 11, 24, 34, 53, 24, 34, 0,
+    GLOW, 32, 32, 26, 60, AMBER, 0, 0,
+    DISC + AMBER, 32, 32, 76, 12, 0, 0, 0,
+    DISC + PALE, 32, 33, 56, 9, 0, 0, 0,
+    ART_WHEN, ART_HURT, 0, 0, 0, 0, 0, 0,
+    ROLL + DEEP, 11, 26, 34, 53, 26, 34, 0,
+    ART_WHEN, ART_WALK, 0, 0, 0, 0, 0, 0,
+    PAIR + INK, 25, 30, 4, 28, 31, 4, 0,
+    ART_WHEN, ART_CALM, 0, 1, 255, 0, 0, 0,
+    TURN + BRASS, 9, 19, 45, 25, 8, 56, 0,
+    LIMB + BRASS, 16, 8, 5, 48, 8, 5, 0,
+    PAIR + BRASS, 15, 6, 6, 15, 5, 6, 0,
+    TURN + BRONZE, 24, 7, 57, 27, 7, 57, 0,
+    PIPE + BRONZE, 32, 18, 18, 18, 3, 0, 64,
+    LIMB + GORE, 32, 17, 6, 32, 19, 8, 0,
+    PAIR + TEAL, 20, 19, 5, 20, 19, 5, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    ROLL + INK, 11, 16, 34, 53, 16, 34, 0,
+    DISC + AMBER, 32, 27, 78, 42, 0, 0, 0,
+    DISC + PALE, 32, 28, 60, 30, 0, 0, 0,
+    DISC + WHITE, 32, 29, 38, 18, 0, 0, 0,
+    PAIR + INK, 24, 25, 7, 28, 27, 6, 0,
+    TURN + BRASS, 1, 18, 46, 13, 8, 56, 0,
+    TURN + BRONZE, 12, 7, 57, 15, 7, 57, 0,
+    PIPE + BRONZE, 32, 7, 16, 14, 3, 0, 64,
+    LIMB + GORE, 32, 7, 6, 32, 8, 6, 0,
+    PAIR + TEAL, 20, 8, 4, 20, 8, 4, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_LIVE, 0, 0, 0, 0, 0, 0,
+    TURN + BRASS, 35, 9, 55, 51, 11, 53, 0,
+    TURN + BRONZE, 34, 7, 57, 36, 7, 57, 0,
+    TURN + BRONZE, 50, 9, 55, 52, 9, 55, 0,
+    PAIR + BRONZE, 11, 36, 7, 12, 51, 7, 0,
+    LIMB + DEEP, 20, 43, 14, 20, 47, 14, 0,
+    PIPE + OXBLOOD, 20, 43, 15, 14, 2, 32, 64,
+    LIMB + DEEP, 32, 43, 14, 32, 47, 14, 0,
+    PIPE + OXBLOOD, 32, 43, 15, 14, 2, 32, 64,
+    LIMB + DEEP, 44, 43, 14, 44, 47, 14, 0,
+    PIPE + OXBLOOD, 44, 43, 15, 14, 2, 32, 64,
+    PAIR + BONE, 20, 43, 5, 20, 47, 4, 0,
+    LIMB + BONE, 32, 43, 5, 32, 47, 4, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    PAIR + BONE, 17, 33, 4, 16, 38, 2, 0,
+    PAIR + BONE, 21, 33, 4, 21, 39, 2, 0,
+    ART_WHEN, ART_ATTACK, 0, 0, 0, 0, 0, 0,
+    GLOW, 32, 26, 34, 34, AMBER, 0, 0,
+    ART_WHEN, ART_DEAD, 0, 0, 0, 0, 0, 0,
+    TURN + BRASS, 46, 10, 48, 60, 12, 46, 0,
+    TURN + BRONZE, 45, 8, 50, 47, 8, 50, 0,
+    TURN + BRONZE, 59, 10, 48, 62, 10, 48, 0,
+    LIMB + BRASS, 44, 60, 10, 56, 44, 10, 0,
+    LIMB + BRONZE, 50, 61, 6, 61, 46, 6, 0,
+    LIMB + GORE, 50, 52, 6, 50, 52, 6, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    DISC + INK, 29, 45, 76, 9, 0, 0, 0,
+    LIMB + OXBLOOD, 20, 52, 7, 20, 56, 7, 0,
+    LIMB + OXBLOOD, 36, 52, 7, 36, 56, 7, 0,
+    LIMB + BONE, 14, 47, 4, 12, 53, 2, 0,
+    LIMB + BONE, 18, 47, 4, 18, 54, 2, 0,
+    LIMB + SMOKE, 30, 43, 2, 34, 29, 7, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Bone Harrow pickup
+    ART_WHEN, ART_ANY, 0, 0, 0, 252, 0, 3,
+    LIMB + BONE, 46, 32, 10, 52, 40, 0, 0,
+    LIMB + BONE, 42, 42, 10, 40, 51, 0, 0,
+    LIMB + BONE, 32, 46, 10, 24, 52, 0, 0,
+    LIMB + BONE, 22, 42, 10, 13, 40, 0, 0,
+    LIMB + BONE, 18, 32, 10, 12, 24, 0, 0,
+    LIMB + BONE, 22, 22, 10, 24, 13, 0, 0,
+    LIMB + BONE, 32, 18, 10, 40, 12, 0, 0,
+    LIMB + BONE, 42, 22, 10, 51, 24, 0, 0,
+    PIPE + BONE, 32, 32, 50, 50, 10, 0, 64,
+    LIMB + BONE, 32, 32, 6, 43, 35, 5, 0,
+    LIMB + BONE, 32, 32, 6, 29, 43, 5, 0,
+    LIMB + BONE, 32, 32, 6, 21, 29, 5, 0,
+    LIMB + BONE, 32, 32, 6, 35, 21, 5, 0,
+    PIPE + GORE, 32, 32, 52, 52, 1, 40, 60,
+    BALL + BRASS, 32, 32, 20, 20, 0, 0, 0,
+    DISC + INK, 32, 32, 7, 7, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_ANY, 0, 0, 0, 0, 0, 0,
+    PIPE + BONE, 34, 34, 84, 100, 8, 8, 26,
+    PIPE + BRASS, 34, 34, 100, 112, 5, 6, 27,
+    ROLL + WOOD, 2, 53, 62, 14, 51, 59, 0,
+    ROLL + BRASS, 14, 49, 61, 48, 49, 61, 0,
+    ROLL + BRONZE, 18, 47, 62, 21, 47, 62, 0,
+    ROLL + BRONZE, 42, 47, 62, 45, 47, 62, 0,
+    LIMB + STEEL, 48, 55, 6, 57, 55, 5, 0,
+    LIMB + STEEL, 57, 55, 5, 57, 44, 5, 0,
+    LIMB + WOOD, 57, 43, 9, 62, 43, 8, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    PAIR + BONE, 27, 52, 3, 26, 58, 1, 0,
+    LIMB + BONE, 32, 52, 3, 32, 58, 1, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Rose Lens pickup
+    LIMB + BRONZE, 32, 44, 9, 32, 60, 11, 0,
+    LIMB + BRASS, 27, 61, 7, 37, 61, 7, 0,
+    LIMB + BRASS, 28, 47, 6, 36, 47, 6, 0,
+    DISC + GLASS, 32, 23, 82, 82, 0, 0, 0,
+    ART_PANES, 32, 23, 82, 82, 0, 0, 0,
+    PIPE + STEEL, 42, 28, 22, 22, 2, 0, 64,
+    PIPE + STEEL, 32, 34, 22, 22, 2, 0, 64,
+    PIPE + STEEL, 22, 29, 22, 22, 2, 0, 64,
+    PIPE + STEEL, 22, 18, 22, 22, 2, 0, 64,
+    PIPE + STEEL, 32, 12, 22, 22, 2, 0, 64,
+    PIPE + STEEL, 42, 18, 22, 22, 2, 0, 64,
+    PIPE + STEEL, 32, 23, 82, 82, 8, 0, 64,
+    DISC + AMBER, 32, 23, 17, 17, 0, 0, 0,
+    PIPE + STEEL, 32, 23, 20, 20, 3, 0, 64,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + WHITE, 19, 17, 1, 23, 11, 1, 0,
+    GLOW, 32, 23, 16, 18, AMBER, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Drowned Bell pickup
+    LIMB + BONE, 32, 9, 9, 32, 26, 7, 0,
+    BALL + BRASS, 32, 7, 11, 10, 0, 0, 0,
+    LIMB + BRASS, 28, 25, 6, 36, 25, 6, 0,
+    LIMB + STEEL, 32, 54, 6, 32, 59, 10, 0,
+    TURN + VERDIGRIS, 27, 26, 38, 32, 21, 43, 0,
+    TURN + VERDIGRIS, 32, 21, 43, 48, 18, 46, 0,
+    TURN + VERDIGRIS, 48, 18, 46, 58, 10, 54, 0,
+    STAIN, BRONZE, 58, 0, 0, 0, 0, 0,
+    TURN + BRONZE, 57, 9, 55, 59, 9, 55, 0,
+    TURN + BRONZE, 36, 19, 45, 37, 19, 45, 0,
+    BALL + BONE, 24, 44, 10, 9, 0, 0, 0,
+    BALL + BONE, 29, 48, 8, 8, 0, 0, 0,
+    BALL + BONE, 22, 51, 9, 8, 0, 0, 0,
+    BALL + BONE, 41, 32, 8, 7, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    DISC + INK, 24, 44, 4, 4, 0, 0, 0,
+    DISC + INK, 22, 51, 4, 4, 0, 0, 0,
+    LIMB + INK, 29, 48, 0, 29, 48, 0, 0,
+    LIMB + INK, 41, 32, 0, 41, 32, 0, 0,
+    LIMB + MOSS, 43, 58, 3, 45, 62, 1, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Flying bone wheel, two frames
+    ART_WHEN, ART_WALKA, 0, 0, 0, 0, 0, 0,
+    LIMB + BONE, 46, 32, 10, 52, 40, 0, 0,
+    LIMB + BONE, 42, 42, 10, 40, 51, 0, 0,
+    LIMB + BONE, 32, 46, 10, 24, 52, 0, 0,
+    LIMB + BONE, 22, 42, 10, 13, 40, 0, 0,
+    LIMB + BONE, 18, 32, 10, 12, 24, 0, 0,
+    LIMB + BONE, 22, 22, 10, 24, 13, 0, 0,
+    LIMB + BONE, 32, 18, 10, 40, 12, 0, 0,
+    LIMB + BONE, 42, 22, 10, 51, 24, 0, 0,
+    PIPE + BONE, 32, 32, 50, 50, 10, 0, 64,
+    LIMB + BONE, 32, 32, 6, 43, 35, 5, 0,
+    LIMB + BONE, 32, 32, 6, 29, 43, 5, 0,
+    LIMB + BONE, 32, 32, 6, 21, 29, 5, 0,
+    LIMB + BONE, 32, 32, 6, 35, 21, 5, 0,
+    PIPE + GORE, 32, 32, 52, 52, 1, 40, 60,
+    BALL + BRASS, 32, 32, 20, 20, 0, 0, 0,
+    DISC + INK, 32, 32, 7, 7, 0, 0, 0,
+    ART_WHEN, ART_WALKB, 0, 0, 0, 0, 0, 0,
+    LIMB + BONE, 45, 37, 10, 47, 47, 0, 0,
+    LIMB + BONE, 37, 45, 10, 32, 53, 0, 0,
+    LIMB + BONE, 27, 45, 10, 17, 47, 0, 0,
+    LIMB + BONE, 19, 37, 10, 11, 32, 0, 0,
+    LIMB + BONE, 19, 27, 10, 17, 17, 0, 0,
+    LIMB + BONE, 27, 19, 10, 32, 11, 0, 0,
+    LIMB + BONE, 37, 19, 10, 47, 17, 0, 0,
+    LIMB + BONE, 45, 27, 10, 53, 32, 0, 0,
+    PIPE + BONE, 32, 32, 50, 50, 10, 0, 64,
+    LIMB + BONE, 32, 32, 6, 37, 42, 5, 0,
+    LIMB + BONE, 32, 32, 6, 22, 37, 5, 0,
+    LIMB + BONE, 32, 32, 6, 27, 22, 5, 0,
+    LIMB + BONE, 32, 32, 6, 42, 27, 5, 0,
+    PIPE + GORE, 32, 32, 52, 52, 1, 6, 26,
+    BALL + BRASS, 32, 32, 20, 20, 0, 0, 0,
+    DISC + INK, 32, 32, 7, 7, 0, 0, 0,
+    ART_WHEN, ART_ANY, 0, 0, 0, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Beam mote
+    LIMB + HOT, 32, 32, 14, 32, 19, 0, 0,
+    LIMB + HOT, 32, 32, 14, 32, 45, 0, 0,
+    GLOW, 32, 32, 20, 30, ART_STORM, 0, 0,
+    LIMB + AMBER, 32, 32, 12, 20, 32, 0, 0,
+    LIMB + AMBER, 32, 32, 12, 44, 32, 0, 0,
+    PAIR + TEAL, 32, 32, 9, 25, 25, 1, 0,
+    PAIR + TEAL, 32, 32, 9, 25, 39, 1, 0,
+    DISC + PALE, 32, 32, 16, 16, 0, 0, 0,
+    DISC + WHITE, 32, 32, 9, 9, 0, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Shock ring
+    PIPE + TEAL, 32, 32, 116, 116, 8, 0, 64,
+    PIPE + VERDIGRIS, 32, 32, 88, 88, 2, 0, 24,
+    PIPE + VERDIGRIS, 32, 32, 88, 88, 2, 32, 56,
+    GLOW, 32, 32, 60, 54, WATER, 0, 0,
+    PIPE + WHITE, 32, 32, 114, 114, 1, 0, 64,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Nailer: idle in frame 0, firing in frame 1
+    ART_WHEN, ART_ANY, 0, 0, 5, 0, 0, 0,
+    LIMB + CLOTH, 20, 116, 60, 52, 82, 38, 0,
+    LIMB + CLOTH, 24, 95, 9, 40, 114, 9, 0,
+    LIMB + CLOTH, 30, 90, 9, 45, 107, 9, 0,
+    LIMB + CLOTH, 35, 85, 9, 49, 101, 9, 0,
+    LIMB + OXBLOOD, 39, 80, 12, 55, 97, 12, 0,
+    LIMB + BRASS, 37, 82, 3, 52, 99, 3, 0,
+    LIMB + BRASS, 42, 78, 3, 58, 94, 3, 0,
+    BALL + BONE, 41, 84, 5, 5, 0, 0, 0,
+    BALL + BONE, 45, 88, 5, 5, 0, 0, 0,
+    BALL + BONE, 49, 92, 5, 5, 0, 0, 0,
+    LIMB + LEATHER, 51, 82, 42, 57, 75, 38, 0,
+    LIMB + BRONZE, 43, 76, 9, 60, 88, 9, 0,
+    LIMB + BRASS, 44, 73, 4, 62, 86, 4, 0,
+    BALL + BRASS, 50, 80, 14, 14, 0, 0, 0,
+    BALL + GORE, 50, 80, 8, 8, 0, 0, 0,
+    DISC + PALE, 49, 79, 2, 2, 0, 0, 0,
+    BALL + LEATHER, 59, 69, 42, 40, 0, 0, 0,
+    LIMB + BRONZE, 50, 71, 10, 57, 60, 10, 0,
+    BALL + BRASS, 56, 69, 26, 26, 0, 0, 0,
+    BALL + BRONZE, 56, 69, 19, 19, 0, 0, 0,
+    LIMB + BRASS, 56, 64, 4, 56, 74, 4, 0,
+    LIMB + BRASS, 53, 67, 3, 59, 67, 3, 0,
+    PIPE + OXBLOOD, 106, 100, 80, 88, 13, 42, 68,
+    TURN + STEEL, 36, 70, 75, 64, 67, 73, 0,
+    TURN + STEEL, 36, 85, 90, 64, 87, 93, 0,
+    TURN + STEEL, 31, 74, 86, 64, 72, 88, 0,
+    TURN + BRASS, 31, 72, 88, 35, 72, 88, 0,
+    TURN + BRONZE, 46, 66, 94, 50, 66, 94, 0,
+    DISC + PALE, 80, 31, 33, 10, 0, 0, 0,
+    DISC + INK, 80, 31, 22, 6, 0, 0, 0,
+    TURN + VERDIGRIS, 58, 68, 92, 62, 62, 98, 0,
+    TURN + VERDIGRIS, 62, 62, 98, 76, 59, 101, 0,
+    TURN + VERDIGRIS, 76, 59, 101, 110, 52, 108, 0,
+    STAIN, BRONZE, 60, 0, 0, 0, 0, 0,
+    TURN + BRONZE, 64, 61, 99, 67, 61, 99, 0,
+    TURN + BRONZE, 90, 55, 105, 94, 54, 106, 0,
+    TURN + DEEP, 70, 71, 88, 110, 71, 88, 0,
+    BALL + BRASS, 102, 76, 42, 42, 0, 0, 0,
+    DISC + BONE, 102, 76, 31, 31, 0, 0, 0,
+    PIPE + STEEL, 102, 76, 23, 23, 0, 26, 70,
+    ART_WHEN, ART_ANY, 0, 0, 8, 0, 0, 0,
+    LIMB + BONE, 75, 74, 5, 86, 74, 1, 0,
+    LIMB + BONE, 74, 72, 3, 74, 76, 3, 0,
+    LIMB + BONE, 75, 80, 5, 86, 80, 1, 0,
+    LIMB + BONE, 74, 78, 3, 74, 82, 3, 0,
+    LIMB + BONE, 75, 86, 5, 86, 86, 1, 0,
+    LIMB + BONE, 74, 84, 3, 74, 88, 3, 0,
+    LIMB + BONE, 75, 92, 5, 86, 92, 1, 0,
+    LIMB + BONE, 74, 90, 3, 74, 94, 3, 0,
+    LIMB + BONE, 75, 98, 5, 86, 98, 1, 0,
+    LIMB + BONE, 74, 96, 3, 74, 100, 3, 0,
+    LIMB + BONE, 75, 104, 5, 86, 104, 1, 0,
+    LIMB + BONE, 74, 102, 3, 74, 106, 3, 0,
+    ART_WHEN, ART_WALKA, 0, 0, 0, 0, 0, 0,
+    LIMB + GORE, 102, 76, 2, 97, 74, 0, 0,
+    ART_WHEN, ART_WALKB, 0, 0, 5, 0, 0, 0,
+    LIMB + GORE, 102, 76, 2, 107, 72, 0, 0,
+    ART_WHEN, ART_ANY, 0, 0, 5, 0, 0, 0,
+    LIMB + STEEL, 72, 38, 9, 72, 60, 9, 0,
+    LIMB + STEEL, 80, 38, 10, 80, 60, 10, 0,
+    LIMB + STEEL, 88, 38, 9, 88, 60, 9, 0,
+    LIMB + AMBER, 76, 41, 2, 76, 58, 2, 0,
+    LIMB + AMBER, 84, 41, 2, 84, 58, 2, 0,
+    LIMB + BONE, 69, 36, 7, 61, 27, 0, 0,
+    LIMB + BONE, 91, 36, 7, 99, 27, 0, 0,
+    LIMB + BONE, 68, 47, 6, 60, 41, 0, 0,
+    LIMB + BONE, 92, 47, 6, 100, 41, 0, 0,
+    TURN + BRASS, 36, 68, 92, 38, 68, 92, 0,
+    TURN + BRONZE, 46, 66, 94, 49, 66, 94, 0,
+    TURN + BRONZE, 53, 67, 93, 54, 67, 93, 0,
+    TURN + BRONZE, 57, 67, 93, 58, 67, 93, 0,
+    DISC + INK, 72, 32, 8, 5, 0, 0, 0,
+    DISC + INK, 88, 32, 8, 5, 0, 0, 0,
+    BALL + BRASS, 68, 48, 4, 4, 0, 0, 0,
+    BALL + BRASS, 74, 48, 4, 4, 0, 0, 0,
+    BALL + BRASS, 80, 48, 4, 4, 0, 0, 0,
+    BALL + BRASS, 86, 48, 4, 4, 0, 0, 0,
+    BALL + BRASS, 92, 48, 4, 4, 0, 0, 0,
+    BALL + BRASS, 74, 66, 5, 5, 0, 0, 0,
+    BALL + BRASS, 80, 66, 5, 5, 0, 0, 0,
+    BALL + BRASS, 86, 66, 5, 5, 0, 0, 0,
+    BALL + BRASS, 92, 66, 5, 5, 0, 0, 0,
+    BALL + BRASS, 60, 93, 6, 6, 0, 0, 0,
+    BALL + BRASS, 65, 93, 6, 6, 0, 0, 0,
+    BALL + BRASS, 94, 93, 6, 6, 0, 0, 0,
+    BALL + BRASS, 99, 93, 6, 6, 0, 0, 0,
+    LIMB + BRASS, 70, 71, 4, 70, 112, 4, 0,
+    LIMB + BRASS, 89, 71, 4, 89, 112, 4, 0,
+    LIMB + BRASS, 70, 70, 4, 89, 70, 4, 0,
+    BALL + BONE, 97, 98, 20, 18, 0, 0, 0,
+    LIMB + BONE, 97, 101, 9, 97, 104, 8, 0,
+    DISC + INK, 95, 98, 5, 5, 0, 0, 0,
+    DISC + INK, 100, 98, 5, 5, 0, 0, 0,
+    DISC + INK, 97, 101, 2, 3, 0, 0, 0,
+    PIPE + BRASS, 102, 76, 40, 40, 5, 0, 64,
+    BALL + BRASS, 102, 65, 6, 6, 0, 0, 0,
+    BALL + BRASS, 91, 76, 5, 5, 0, 0, 0,
+    BALL + BRASS, 102, 87, 5, 5, 0, 0, 0,
+    PIPE + WHITE, 102, 76, 27, 27, 1, 36, 46,
+    PIPE + BRASS, 118, 86, 26, 20, 4, 40, 56,
+    LIMB + INK, 60, 62, 11, 70, 63, 10, 0,
+    LIMB + LEATHER, 61, 61, 12, 65, 61, 11, 0,
+    LIMB + STEEL, 67, 62, 11, 70, 62, 9, 0,
+    LIMB + STEEL, 71, 62, 8, 76, 64, 1, 0,
+    BALL + BRASS, 62, 61, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 60, 2, 66, 62, 2, 0,
+    LIMB + INK, 60, 67, 11, 70, 68, 10, 0,
+    LIMB + LEATHER, 61, 66, 12, 65, 66, 11, 0,
+    LIMB + STEEL, 67, 67, 11, 70, 67, 9, 0,
+    LIMB + STEEL, 71, 67, 8, 76, 69, 1, 0,
+    BALL + BRASS, 62, 66, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 65, 2, 66, 67, 2, 0,
+    LIMB + INK, 60, 72, 11, 70, 73, 10, 0,
+    LIMB + LEATHER, 61, 71, 12, 65, 71, 11, 0,
+    LIMB + STEEL, 67, 72, 11, 70, 72, 9, 0,
+    LIMB + STEEL, 71, 72, 8, 76, 74, 1, 0,
+    BALL + BRASS, 62, 71, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 70, 2, 66, 72, 2, 0,
+    LIMB + INK, 60, 77, 11, 70, 78, 10, 0,
+    LIMB + LEATHER, 61, 76, 12, 65, 76, 11, 0,
+    LIMB + STEEL, 67, 77, 11, 70, 77, 9, 0,
+    LIMB + STEEL, 71, 77, 8, 76, 79, 1, 0,
+    BALL + BRASS, 62, 76, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 75, 2, 66, 77, 2, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_WALKB, 0, 0, 0, 0, 0, 0,
+    GLOW, 80, 34, 46, 36, AMBER, 0, 0,
+    BURST, 80, 24, 26, 6, 0, 0, 0,
+    LIMB + WHITE, 80, 18, 4, 80, 1, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Scatterhorn
+    ART_WHEN, ART_ANY, 0, 0, 5, 0, 0, 0,
+    LIMB + CLOTH, 20, 116, 60, 52, 82, 38, 0,
+    LIMB + CLOTH, 24, 95, 9, 40, 114, 9, 0,
+    LIMB + CLOTH, 30, 90, 9, 45, 107, 9, 0,
+    LIMB + CLOTH, 35, 85, 9, 49, 101, 9, 0,
+    LIMB + OXBLOOD, 39, 80, 12, 55, 97, 12, 0,
+    LIMB + BRASS, 37, 82, 3, 52, 99, 3, 0,
+    LIMB + BRASS, 42, 78, 3, 58, 94, 3, 0,
+    BALL + BONE, 41, 84, 5, 5, 0, 0, 0,
+    BALL + BONE, 45, 88, 5, 5, 0, 0, 0,
+    BALL + BONE, 49, 92, 5, 5, 0, 0, 0,
+    LIMB + LEATHER, 51, 82, 42, 57, 75, 38, 0,
+    LIMB + BRONZE, 43, 76, 9, 60, 88, 9, 0,
+    LIMB + BRASS, 44, 73, 4, 62, 86, 4, 0,
+    BALL + BRASS, 50, 80, 14, 14, 0, 0, 0,
+    BALL + GORE, 50, 80, 8, 8, 0, 0, 0,
+    DISC + PALE, 49, 79, 2, 2, 0, 0, 0,
+    BALL + LEATHER, 59, 69, 42, 40, 0, 0, 0,
+    LIMB + BRONZE, 50, 71, 10, 57, 60, 10, 0,
+    BALL + BRASS, 56, 69, 26, 26, 0, 0, 0,
+    BALL + BRONZE, 56, 69, 19, 19, 0, 0, 0,
+    LIMB + BRASS, 56, 64, 4, 56, 74, 4, 0,
+    LIMB + BRASS, 53, 67, 3, 59, 67, 3, 0,
+    PIPE + BRONZE, 80, 74, 108, 52, 15, 28, 68,
+    TURN + WOOD, 82, 68, 92, 90, 62, 98, 0,
+    TURN + WOOD, 90, 62, 98, 114, 56, 104, 0,
+    TURN + BRASS, 36, 45, 115, 39, 50, 110, 0,
+    TURN + BRASS, 39, 50, 110, 44, 60, 100, 0,
+    TURN + BRASS, 44, 60, 100, 53, 68, 92, 0,
+    TURN + BRASS, 53, 68, 92, 64, 72, 88, 0,
+    TURN + BRASS, 64, 72, 88, 86, 71, 89, 0,
+    LIMB + BRONZE, 80, 41, 2, 80, 53, 0, 0,
+    LIMB + BRONZE, 70, 41, 2, 76, 52, 0, 0,
+    LIMB + BRONZE, 90, 41, 2, 84, 52, 0, 0,
+    LIMB + BRONZE, 60, 40, 2, 71, 50, 0, 0,
+    LIMB + BRONZE, 100, 40, 2, 89, 50, 0, 0,
+    TURN + VERDIGRIS, 56, 68, 92, 59, 68, 92, 0,
+    TURN + VERDIGRIS, 81, 69, 91, 84, 69, 91, 0,
+    DISC + PALE, 80, 35, 142, 27, 0, 0, 0,
+    DISC + BRONZE, 80, 35, 132, 21, 0, 0, 0,
+    DISC + DEEP, 80, 36, 112, 15, 0, 0, 0,
+    DISC + GORE, 80, 36, 78, 10, 0, 0, 0,
+    DISC + HOT, 80, 36, 54, 7, 0, 0, 0,
+    DISC + AMBER, 80, 36, 26, 4, 0, 0, 0,
+    PIPE + BRASS, 80, 74, 108, 52, 15, 0, 19,
+    LIMB + STEEL, 97, 64, 5, 97, 71, 5, 0,
+    LIMB + STEEL, 105, 64, 5, 105, 71, 5, 0,
+    LIMB + BRONZE, 97, 71, 13, 97, 82, 13, 0,
+    LIMB + BRONZE, 105, 71, 13, 105, 82, 13, 0,
+    BALL + BONE, 97, 63, 13, 8, 0, 0, 0,
+    BALL + BONE, 105, 63, 13, 8, 0, 0, 0,
+    ART_WHEN, ART_ANY, 0, 0, 248, 0, 0, 0,
+    LIMB + STEEL, 80, 92, 11, 80, 86, 9, 0,
+    BALL + STEEL, 80, 93, 20, 12, 0, 0, 0,
+    ART_WHEN, ART_ANY, 0, 0, 5, 0, 0, 0,
+    LIMB + BONE, 52, 34, 6, 57, 37, 0, 0,
+    LIMB + BONE, 59, 31, 6, 62, 35, 0, 0,
+    LIMB + BONE, 67, 30, 6, 69, 35, 0, 0,
+    LIMB + BONE, 75, 29, 6, 76, 35, 0, 0,
+    LIMB + BONE, 85, 29, 6, 84, 35, 0, 0,
+    LIMB + BONE, 93, 30, 6, 91, 35, 0, 0,
+    LIMB + BONE, 101, 31, 6, 98, 35, 0, 0,
+    LIMB + BONE, 108, 34, 6, 103, 37, 0, 0,
+    LIMB + BONE, 58, 40, 6, 61, 37, 0, 0,
+    LIMB + BONE, 68, 41, 6, 69, 37, 0, 0,
+    LIMB + BONE, 80, 42, 6, 80, 37, 0, 0,
+    LIMB + BONE, 92, 41, 6, 91, 37, 0, 0,
+    LIMB + BONE, 102, 40, 6, 99, 37, 0, 0,
+    TURN + BRONZE, 45, 60, 100, 46, 61, 99, 0,
+    TURN + BRONZE, 64, 71, 89, 66, 71, 89, 0,
+    TURN + BRONZE, 72, 71, 89, 73, 71, 89, 0,
+    PIPE + BRASS, 80, 49, 20, 18, 3, 0, 64,
+    BALL + GORE, 80, 49, 11, 10, 0, 0, 0,
+    DISC + PALE, 79, 48, 3, 3, 0, 0, 0,
+    BALL + BRASS, 70, 57, 4, 4, 0, 0, 0,
+    BALL + BRASS, 75, 57, 4, 4, 0, 0, 0,
+    BALL + BRASS, 80, 57, 4, 4, 0, 0, 0,
+    BALL + BRASS, 85, 57, 4, 4, 0, 0, 0,
+    BALL + BRASS, 90, 57, 4, 4, 0, 0, 0,
+    LIMB + OXBLOOD, 74, 92, 4, 86, 88, 4, 0,
+    LIMB + OXBLOOD, 72, 97, 4, 90, 92, 4, 0,
+    LIMB + OXBLOOD, 70, 103, 4, 94, 97, 4, 0,
+    BALL + BRASS, 71, 90, 5, 5, 0, 0, 0,
+    BALL + BRASS, 89, 90, 5, 5, 0, 0, 0,
+    BALL + BRASS, 69, 97, 5, 5, 0, 0, 0,
+    BALL + BRASS, 92, 97, 5, 5, 0, 0, 0,
+    BALL + BONE, 80, 78, 16, 15, 0, 0, 0,
+    LIMB + BONE, 80, 80, 8, 80, 82, 7, 0,
+    DISC + INK, 78, 78, 5, 5, 0, 0, 0,
+    DISC + INK, 82, 78, 5, 5, 0, 0, 0,
+    DISC + HOT, 78, 78, 2, 2, 0, 0, 0,
+    DISC + HOT, 82, 78, 2, 2, 0, 0, 0,
+    LIMB + BRASS, 97, 74, 2, 97, 79, 14, 0,
+    LIMB + BRASS, 105, 74, 2, 105, 79, 14, 0,
+    LIMB + INK, 60, 62, 11, 70, 63, 10, 0,
+    LIMB + LEATHER, 61, 61, 12, 65, 61, 11, 0,
+    LIMB + STEEL, 67, 62, 11, 70, 62, 9, 0,
+    LIMB + STEEL, 71, 62, 8, 76, 64, 1, 0,
+    BALL + BRASS, 62, 61, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 60, 2, 66, 62, 2, 0,
+    LIMB + INK, 60, 67, 11, 70, 68, 10, 0,
+    LIMB + LEATHER, 61, 66, 12, 65, 66, 11, 0,
+    LIMB + STEEL, 67, 67, 11, 70, 67, 9, 0,
+    LIMB + STEEL, 71, 67, 8, 76, 69, 1, 0,
+    BALL + BRASS, 62, 66, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 65, 2, 66, 67, 2, 0,
+    LIMB + INK, 60, 72, 11, 70, 73, 10, 0,
+    LIMB + LEATHER, 61, 71, 12, 65, 71, 11, 0,
+    LIMB + STEEL, 67, 72, 11, 70, 72, 9, 0,
+    LIMB + STEEL, 71, 72, 8, 76, 74, 1, 0,
+    BALL + BRASS, 62, 71, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 70, 2, 66, 72, 2, 0,
+    LIMB + INK, 60, 77, 11, 70, 78, 10, 0,
+    LIMB + LEATHER, 61, 76, 12, 65, 76, 11, 0,
+    LIMB + STEEL, 67, 77, 11, 70, 77, 9, 0,
+    LIMB + STEEL, 71, 77, 8, 76, 79, 1, 0,
+    BALL + BRASS, 62, 76, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 75, 2, 66, 77, 2, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_WALKB, 0, 0, 0, 0, 0, 0,
+    BALL + SMOKE, 50, 26, 36, 30, 0, 0, 0,
+    BALL + SMOKE, 110, 26, 36, 30, 0, 0, 0,
+    BALL + SMOKE, 66, 14, 36, 32, 0, 0, 0,
+    BALL + SMOKE, 95, 15, 36, 32, 0, 0, 0,
+    BURST, 80, 22, 38, 9, 0, 0, 0,
+    GLOW, 80, 42, 54, 32, AMBER, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Thurible
+    ART_WHEN, ART_WALKB, 0, 0, 0, 0, 0, 0,
+    LIMB + BONE, 65, 44, 3, 82, 32, 2, 0,
+    BURST, 84, 22, 32, 8, 0, 0, 0,
+    BALL + BRONZE, 84, 24, 38, 34, 0, 0, 0,
+    LIMB + BRASS, 75, 24, 5, 93, 24, 5, 0,
+    LIMB + AMBER, 80, 20, 2, 80, 17, 1, 0,
+    LIMB + AMBER, 87, 20, 2, 87, 17, 1, 0,
+    ART_WHEN, ART_WALKA, 0, 0, 0, 0, 0, 0,
+    LIMB + BONE, 66, 52, 4, 80, 47, 4, 0,
+    LIMB + BONE, 80, 47, 4, 94, 54, 4, 0,
+    LIMB + BRASS, 94, 54, 9, 94, 58, 9, 0,
+    LIMB + BONE, 94, 56, 3, 78, 76, 3, 0,
+    LIMB + BONE, 94, 56, 3, 111, 76, 3, 0,
+    BALL + BRONZE, 94, 82, 82, 78, 0, 0, 0,
+    TURN + BRONZE, 60, 91, 97, 68, 83, 105, 0,
+    STAIN, VERDIGRIS, 56, 0, 0, 0, 0, 0,
+    LIMB + BRASS, 74, 80, 10, 114, 80, 10, 0,
+    LIMB + INK, 94, 67, 6, 94, 74, 8, 0,
+    LIMB + AMBER, 94, 67, 3, 94, 74, 5, 0,
+    LIMB + INK, 86, 69, 5, 83, 75, 8, 0,
+    LIMB + AMBER, 86, 69, 2, 83, 75, 5, 0,
+    LIMB + INK, 102, 69, 5, 105, 75, 8, 0,
+    LIMB + AMBER, 102, 69, 2, 105, 75, 5, 0,
+    LIMB + INK, 94, 88, 6, 94, 95, 6, 0,
+    LIMB + AMBER, 94, 88, 3, 94, 95, 3, 0,
+    LIMB + INK, 83, 87, 6, 85, 94, 6, 0,
+    LIMB + INK, 105, 87, 6, 103, 94, 6, 0,
+    LIMB + AMBER, 83, 87, 3, 85, 94, 3, 0,
+    LIMB + AMBER, 105, 87, 3, 103, 94, 3, 0,
+    TURN + BRONZE, 76, 76, 112, 77, 75, 113, 0,
+    TURN + BRONZE, 85, 75, 113, 86, 76, 112, 0,
+    BALL + PALE, 76, 80, 5, 5, 0, 0, 0,
+    BALL + PALE, 82, 80, 5, 5, 0, 0, 0,
+    BALL + PALE, 88, 80, 5, 5, 0, 0, 0,
+    BALL + PALE, 94, 80, 5, 5, 0, 0, 0,
+    BALL + PALE, 100, 80, 5, 5, 0, 0, 0,
+    BALL + PALE, 106, 80, 5, 5, 0, 0, 0,
+    BALL + PALE, 112, 80, 5, 5, 0, 0, 0,
+    PIPE + BRASS, 94, 60, 14, 10, 3, 0, 64,
+    BALL + BRASS, 94, 64, 14, 8, 0, 0, 0,
+    PIPE + STEEL, 70, 50, 9, 6, 2, 0, 64,
+    PIPE + STEEL, 74, 49, 6, 8, 2, 0, 64,
+    PIPE + STEEL, 78, 48, 9, 6, 2, 0, 64,
+    PIPE + STEEL, 83, 49, 6, 8, 2, 0, 64,
+    PIPE + STEEL, 88, 51, 9, 6, 2, 0, 64,
+    LIMB + BRASS, 94, 44, 4, 94, 54, 4, 0,
+    LIMB + BRASS, 90, 47, 4, 98, 47, 4, 0,
+    BALL + GORE, 94, 47, 6, 6, 0, 0, 0,
+    LIMB + BONE, 76, 84, 6, 72, 90, 0, 0,
+    LIMB + BONE, 112, 84, 6, 116, 90, 0, 0,
+    GLOW, 94, 72, 60, 34, AMBER, 0, 0,
+    GLOW, 94, 90, 44, 26, HOT, 0, 0,
+    ART_WHEN, ART_ANY, 0, 243, 236, 0, 0, 0,
+    LIMB + CLOTH, 20, 116, 60, 52, 82, 38, 0,
+    LIMB + CLOTH, 24, 95, 9, 40, 114, 9, 0,
+    LIMB + CLOTH, 30, 90, 9, 45, 107, 9, 0,
+    LIMB + CLOTH, 35, 85, 9, 49, 101, 9, 0,
+    LIMB + OXBLOOD, 39, 80, 12, 55, 97, 12, 0,
+    LIMB + BRASS, 37, 82, 3, 52, 99, 3, 0,
+    LIMB + BRASS, 42, 78, 3, 58, 94, 3, 0,
+    BALL + BONE, 41, 84, 5, 5, 0, 0, 0,
+    BALL + BONE, 45, 88, 5, 5, 0, 0, 0,
+    BALL + BONE, 49, 92, 5, 5, 0, 0, 0,
+    LIMB + LEATHER, 51, 82, 42, 57, 75, 38, 0,
+    LIMB + BRONZE, 43, 76, 9, 60, 88, 9, 0,
+    LIMB + BRASS, 44, 73, 4, 62, 86, 4, 0,
+    BALL + BRASS, 50, 80, 14, 14, 0, 0, 0,
+    BALL + GORE, 50, 80, 8, 8, 0, 0, 0,
+    DISC + PALE, 49, 79, 2, 2, 0, 0, 0,
+    BALL + LEATHER, 59, 69, 42, 40, 0, 0, 0,
+    LIMB + BRONZE, 50, 71, 10, 57, 60, 10, 0,
+    BALL + BRASS, 56, 69, 26, 26, 0, 0, 0,
+    BALL + BRONZE, 56, 69, 19, 19, 0, 0, 0,
+    LIMB + BRASS, 56, 64, 4, 56, 74, 4, 0,
+    LIMB + BRASS, 53, 67, 3, 59, 67, 3, 0,
+    LIMB + CLOTH, 14, 128, 60, 40, 100, 50, 0,
+    LIMB + INK, 60, 62, 11, 70, 63, 10, 0,
+    LIMB + LEATHER, 61, 61, 12, 65, 61, 11, 0,
+    LIMB + STEEL, 67, 62, 11, 70, 62, 9, 0,
+    LIMB + STEEL, 71, 62, 8, 76, 64, 1, 0,
+    BALL + BRASS, 62, 61, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 60, 2, 66, 62, 2, 0,
+    LIMB + INK, 60, 67, 11, 70, 68, 10, 0,
+    LIMB + LEATHER, 61, 66, 12, 65, 66, 11, 0,
+    LIMB + STEEL, 67, 67, 11, 70, 67, 9, 0,
+    LIMB + STEEL, 71, 67, 8, 76, 69, 1, 0,
+    BALL + BRASS, 62, 66, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 65, 2, 66, 67, 2, 0,
+    LIMB + INK, 60, 72, 11, 70, 73, 10, 0,
+    LIMB + LEATHER, 61, 71, 12, 65, 71, 11, 0,
+    LIMB + STEEL, 67, 72, 11, 70, 72, 9, 0,
+    LIMB + STEEL, 71, 72, 8, 76, 74, 1, 0,
+    BALL + BRASS, 62, 71, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 70, 2, 66, 72, 2, 0,
+    LIMB + INK, 60, 77, 11, 70, 78, 10, 0,
+    LIMB + LEATHER, 61, 76, 12, 65, 76, 11, 0,
+    LIMB + STEEL, 67, 77, 11, 70, 77, 9, 0,
+    LIMB + STEEL, 71, 77, 8, 76, 79, 1, 0,
+    BALL + BRASS, 62, 76, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 75, 2, 66, 77, 2, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_WALKA, 0, 0, 0, 0, 0, 0,
+    GLOW, 94, 74, 28, 28, AMBER, 0, 0,
+    BALL + SMOKE, 104, 50, 20, 16, 0, 0, 0,
+    BALL + SMOKE, 109, 40, 16, 13, 0, 0, 0,
+    BALL + SMOKE, 105, 32, 12, 10, 0, 0, 0,
+    ART_WHEN, ART_WALKB, 0, 0, 0, 0, 0, 0,
+    GLOW, 84, 24, 40, 28, AMBER, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Storm Lantern
+    ART_WHEN, ART_ANY, 0, 0, 5, 0, 0, 0,
+    PIPE + BRASS, 84, 34, 52, 44, 8, 32, 64,
+    TURN + BRASS, 30, 79, 89, 34, 72, 96, 0,
+    TURN + BRASS, 34, 72, 96, 42, 62, 106, 0,
+    TURN + DUSK, 43, 65, 103, 84, 65, 103, 0,
+    TURN + BRONZE, 80, 62, 106, 86, 60, 108, 0,
+    TURN + BRONZE, 86, 60, 108, 112, 56, 112, 0,
+    STAIN, VERDIGRIS, 57, 0, 0, 0, 0, 0,
+    LIMB + BRASS, 61, 81, 6, 107, 81, 6, 0,
+    BALL + BRASS, 84, 90, 26, 22, 0, 0, 0,
+    DISC + INK, 84, 90, 18, 15, 0, 0, 0,
+    DISC + ART_STORM, 84, 90, 11, 9, 0, 0, 0,
+    LIMB + ART_STORM, 86, 44, 5, 74, 58, 5, 0,
+    LIMB + ART_STORM, 74, 58, 5, 93, 62, 5, 0,
+    LIMB + ART_STORM, 93, 62, 5, 80, 79, 5, 0,
+    LIMB + ART_STORM, 93, 62, 4, 99, 74, 2, 0,
+    LIMB + WHITE, 86, 44, 2, 74, 58, 2, 0,
+    LIMB + WHITE, 74, 58, 2, 93, 62, 2, 0,
+    LIMB + WHITE, 93, 62, 2, 80, 79, 2, 0,
+    GLOW, 84, 62, 26, 34, ART_STORM, 0, 0,
+    LIMB + BRASS, 65, 42, 7, 65, 81, 7, 0,
+    LIMB + BRASS, 78, 42, 5, 78, 81, 5, 0,
+    LIMB + BRASS, 91, 42, 5, 91, 81, 5, 0,
+    LIMB + BRASS, 103, 42, 7, 103, 81, 7, 0,
+    LIMB + CLOTH, 20, 116, 60, 52, 82, 38, 0,
+    LIMB + CLOTH, 24, 95, 9, 40, 114, 9, 0,
+    LIMB + CLOTH, 30, 90, 9, 45, 107, 9, 0,
+    LIMB + CLOTH, 35, 85, 9, 49, 101, 9, 0,
+    LIMB + OXBLOOD, 39, 80, 12, 55, 97, 12, 0,
+    LIMB + BRASS, 37, 82, 3, 52, 99, 3, 0,
+    LIMB + BRASS, 42, 78, 3, 58, 94, 3, 0,
+    BALL + BONE, 41, 84, 5, 5, 0, 0, 0,
+    BALL + BONE, 45, 88, 5, 5, 0, 0, 0,
+    BALL + BONE, 49, 92, 5, 5, 0, 0, 0,
+    LIMB + LEATHER, 51, 82, 42, 57, 75, 38, 0,
+    LIMB + BRONZE, 43, 76, 9, 60, 88, 9, 0,
+    LIMB + BRASS, 44, 73, 4, 62, 86, 4, 0,
+    BALL + BRASS, 50, 80, 14, 14, 0, 0, 0,
+    BALL + GORE, 50, 80, 8, 8, 0, 0, 0,
+    DISC + PALE, 49, 79, 2, 2, 0, 0, 0,
+    BALL + LEATHER, 59, 69, 42, 40, 0, 0, 0,
+    LIMB + BRONZE, 50, 71, 10, 57, 60, 10, 0,
+    BALL + BRASS, 56, 69, 26, 26, 0, 0, 0,
+    BALL + BRONZE, 56, 69, 19, 19, 0, 0, 0,
+    LIMB + BRASS, 56, 64, 4, 56, 74, 4, 0,
+    LIMB + BRASS, 53, 67, 3, 59, 67, 3, 0,
+    BALL + DUSK, 76, 47, 28, 16, 0, 0, 0,
+    BALL + SMOKE, 86, 46, 34, 18, 0, 0, 0,
+    BALL + DUSK, 95, 48, 26, 15, 0, 0, 0,
+    GLOW, 86, 50, 18, 40, ART_STORM, 0, 0,
+    LIMB + BRASS, 65, 42, 8, 65, 81, 8, 0,
+    LIMB + BRASS, 103, 42, 8, 103, 81, 8, 0,
+    LIMB + BRONZE, 78, 42, 6, 78, 81, 6, 0,
+    LIMB + BRONZE, 91, 42, 6, 91, 81, 6, 0,
+    LIMB + BRONZE, 64, 48, 3, 66, 46, 3, 0,
+    LIMB + BRONZE, 64, 53, 3, 66, 51, 3, 0,
+    LIMB + BRONZE, 64, 58, 3, 66, 56, 3, 0,
+    LIMB + BRONZE, 64, 63, 3, 66, 61, 3, 0,
+    LIMB + BRONZE, 64, 68, 3, 66, 66, 3, 0,
+    LIMB + BRONZE, 64, 73, 3, 66, 71, 3, 0,
+    LIMB + BRONZE, 64, 78, 3, 66, 76, 3, 0,
+    LIMB + BRONZE, 102, 48, 3, 104, 46, 3, 0,
+    LIMB + BRONZE, 102, 53, 3, 104, 51, 3, 0,
+    LIMB + BRONZE, 102, 58, 3, 104, 56, 3, 0,
+    LIMB + BRONZE, 102, 63, 3, 104, 61, 3, 0,
+    LIMB + BRONZE, 102, 68, 3, 104, 66, 3, 0,
+    LIMB + BRONZE, 102, 73, 3, 104, 71, 3, 0,
+    LIMB + BRONZE, 102, 78, 3, 104, 76, 3, 0,
+    BALL + BRASS, 78, 61, 9, 9, 0, 0, 0,
+    BALL + BRASS, 91, 61, 9, 9, 0, 0, 0,
+    TURN + BRASS, 40, 61, 107, 42, 60, 108, 0,
+    BALL + PALE, 66, 41, 4, 4, 0, 0, 0,
+    BALL + PALE, 72, 41, 4, 4, 0, 0, 0,
+    BALL + PALE, 78, 41, 4, 4, 0, 0, 0,
+    BALL + PALE, 84, 41, 4, 4, 0, 0, 0,
+    BALL + PALE, 90, 41, 4, 4, 0, 0, 0,
+    BALL + PALE, 96, 41, 4, 4, 0, 0, 0,
+    BALL + PALE, 102, 41, 4, 4, 0, 0, 0,
+    BALL + PALE, 64, 84, 5, 5, 0, 0, 0,
+    BALL + PALE, 70, 84, 5, 5, 0, 0, 0,
+    BALL + PALE, 98, 84, 5, 5, 0, 0, 0,
+    BALL + PALE, 104, 84, 5, 5, 0, 0, 0,
+    LIMB + BRASS, 84, 20, 4, 84, 28, 6, 0,
+    BALL + GORE, 84, 25, 8, 8, 0, 0, 0,
+    PIPE + BRASS, 84, 90, 30, 26, 4, 0, 64,
+    PIPE + BRONZE, 84, 90, 21, 18, 2, 0, 64,
+    LIMB + BRASS, 84, 83, 4, 84, 81, 3, 0,
+    LIMB + BRASS, 90, 86, 4, 92, 84, 3, 0,
+    LIMB + BRASS, 92, 92, 4, 94, 93, 3, 0,
+    LIMB + BRASS, 78, 86, 4, 76, 84, 3, 0,
+    LIMB + BRASS, 76, 92, 4, 74, 93, 3, 0,
+    PIPE + STEEL, 108, 92, 22, 34, 4, 40, 88,
+    LIMB + INK, 60, 62, 11, 70, 63, 10, 0,
+    LIMB + LEATHER, 61, 61, 12, 65, 61, 11, 0,
+    LIMB + STEEL, 67, 62, 11, 70, 62, 9, 0,
+    LIMB + STEEL, 71, 62, 8, 76, 64, 1, 0,
+    BALL + BRASS, 62, 61, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 60, 2, 66, 62, 2, 0,
+    LIMB + INK, 60, 67, 11, 70, 68, 10, 0,
+    LIMB + LEATHER, 61, 66, 12, 65, 66, 11, 0,
+    LIMB + STEEL, 67, 67, 11, 70, 67, 9, 0,
+    LIMB + STEEL, 71, 67, 8, 76, 69, 1, 0,
+    BALL + BRASS, 62, 66, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 65, 2, 66, 67, 2, 0,
+    LIMB + INK, 60, 72, 11, 70, 73, 10, 0,
+    LIMB + LEATHER, 61, 71, 12, 65, 71, 11, 0,
+    LIMB + STEEL, 67, 72, 11, 70, 72, 9, 0,
+    LIMB + STEEL, 71, 72, 8, 76, 74, 1, 0,
+    BALL + BRASS, 62, 71, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 70, 2, 66, 72, 2, 0,
+    LIMB + INK, 60, 77, 11, 70, 78, 10, 0,
+    LIMB + LEATHER, 61, 76, 12, 65, 76, 11, 0,
+    LIMB + STEEL, 67, 77, 11, 70, 77, 9, 0,
+    LIMB + STEEL, 71, 77, 8, 76, 79, 1, 0,
+    BALL + BRASS, 62, 76, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 75, 2, 66, 77, 2, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_WALKB, 0, 0, 0, 0, 0, 0,
+    LIMB + ART_STORM, 84, 40, 9, 70, 26, 7, 0,
+    LIMB + ART_STORM, 70, 26, 7, 84, 18, 6, 0,
+    LIMB + ART_STORM, 84, 18, 6, 78, 0, 5, 0,
+    LIMB + ART_STORM, 84, 40, 7, 102, 28, 5, 0,
+    LIMB + ART_STORM, 102, 28, 5, 96, 16, 4, 0,
+    LIMB + ART_STORM, 96, 16, 4, 110, 3, 2, 0,
+    LIMB + ART_STORM, 70, 26, 5, 52, 18, 1, 0,
+    LIMB + WHITE, 84, 40, 4, 70, 26, 3, 0,
+    LIMB + WHITE, 70, 26, 3, 84, 18, 3, 0,
+    LIMB + WHITE, 84, 18, 3, 78, 0, 2, 0,
+    LIMB + WHITE, 84, 40, 3, 102, 28, 2, 0,
+    LIMB + WHITE, 102, 28, 2, 96, 16, 1, 0,
+    GLOW, 84, 46, 50, 40, ART_STORM, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Bone Harrow
+    ART_WHEN, ART_ANY, 0, 0, 5, 0, 0, 0,
+    PIPE + BONE, 86, 40, 112, 148, 13, 6, 40,
+    PIPE + BONE, 86, 40, 112, 148, 13, 56, 70,
+    PIPE + BRASS, 86, 52, 84, 100, 6, 0, 32,
+    LIMB + BONE, 60, 34, 7, 70, 42, 1, 0,
+    LIMB + BONE, 60, 48, 7, 70, 54, 1, 0,
+    LIMB + BONE, 112, 34, 7, 102, 42, 1, 0,
+    LIMB + BONE, 112, 48, 7, 102, 54, 1, 0,
+    TURN + WOOD, 74, 74, 98, 112, 68, 104, 0,
+    TURN + BRASS, 68, 72, 100, 73, 70, 102, 0,
+    TURN + BRONZE, 86, 70, 102, 90, 69, 103, 0,
+    LIMB + BONE, 80, 77, 5, 80, 84, 3, 0,
+    LIMB + BONE, 86, 77, 5, 86, 84, 3, 0,
+    LIMB + BONE, 92, 77, 5, 92, 84, 3, 0,
+    BALL + BRASS, 106, 80, 26, 26, 0, 0, 0,
+    LIMB + STEEL, 106, 80, 8, 118, 80, 7, 0,
+    ART_WHEN, ART_WALKA, 0, 0, 5, 0, 0, 0,
+    LIMB + STEEL, 118, 80, 7, 121, 64, 7, 0,
+    LIMB + WOOD, 121, 63, 14, 130, 62, 12, 0,
+    ART_WHEN, ART_WALKA, 0, 0, 0, 6, 0, 54,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    LIMB + BONE, 46, 32, 10, 52, 40, 0, 0,
+    LIMB + BONE, 42, 42, 10, 40, 51, 0, 0,
+    LIMB + BONE, 32, 46, 10, 24, 52, 0, 0,
+    LIMB + BONE, 22, 42, 10, 13, 40, 0, 0,
+    LIMB + BONE, 18, 32, 10, 12, 24, 0, 0,
+    LIMB + BONE, 22, 22, 10, 24, 13, 0, 0,
+    LIMB + BONE, 32, 18, 10, 40, 12, 0, 0,
+    LIMB + BONE, 42, 22, 10, 51, 24, 0, 0,
+    PIPE + BONE, 32, 32, 50, 50, 10, 0, 64,
+    LIMB + BONE, 32, 32, 6, 43, 35, 5, 0,
+    LIMB + BONE, 32, 32, 6, 29, 43, 5, 0,
+    LIMB + BONE, 32, 32, 6, 21, 29, 5, 0,
+    LIMB + BONE, 32, 32, 6, 35, 21, 5, 0,
+    PIPE + GORE, 32, 32, 52, 52, 1, 40, 60,
+    BALL + BRASS, 32, 32, 20, 20, 0, 0, 0,
+    DISC + INK, 32, 32, 7, 7, 0, 0, 0,
+    ART_WHEN, ART_WALKB, 0, 0, 5, 0, 0, 0,
+    LIMB + STEEL, 118, 80, 7, 123, 92, 7, 0,
+    LIMB + WOOD, 123, 93, 14, 132, 92, 12, 0,
+    LIMB + LEATHER, 66, 26, 2, 86, 62, 2, 0,
+    LIMB + LEATHER, 106, 26, 2, 86, 62, 2, 0,
+    ART_WHEN, ART_ANY, 0, 0, 5, 0, 0, 0,
+    LIMB + CLOTH, 20, 116, 60, 52, 82, 38, 0,
+    LIMB + CLOTH, 24, 95, 9, 40, 114, 9, 0,
+    LIMB + CLOTH, 30, 90, 9, 45, 107, 9, 0,
+    LIMB + CLOTH, 35, 85, 9, 49, 101, 9, 0,
+    LIMB + OXBLOOD, 39, 80, 12, 55, 97, 12, 0,
+    LIMB + BRASS, 37, 82, 3, 52, 99, 3, 0,
+    LIMB + BRASS, 42, 78, 3, 58, 94, 3, 0,
+    BALL + BONE, 41, 84, 5, 5, 0, 0, 0,
+    BALL + BONE, 45, 88, 5, 5, 0, 0, 0,
+    BALL + BONE, 49, 92, 5, 5, 0, 0, 0,
+    LIMB + LEATHER, 51, 82, 42, 57, 75, 38, 0,
+    LIMB + BRONZE, 43, 76, 9, 60, 88, 9, 0,
+    LIMB + BRASS, 44, 73, 4, 62, 86, 4, 0,
+    BALL + BRASS, 50, 80, 14, 14, 0, 0, 0,
+    BALL + GORE, 50, 80, 8, 8, 0, 0, 0,
+    DISC + PALE, 49, 79, 2, 2, 0, 0, 0,
+    BALL + LEATHER, 59, 69, 42, 40, 0, 0, 0,
+    LIMB + BRONZE, 50, 71, 10, 57, 60, 10, 0,
+    BALL + BRASS, 56, 69, 26, 26, 0, 0, 0,
+    BALL + BRONZE, 56, 69, 19, 19, 0, 0, 0,
+    LIMB + BRASS, 56, 64, 4, 56, 74, 4, 0,
+    LIMB + BRASS, 53, 67, 3, 59, 67, 3, 0,
+    BALL + BONE, 66, 7, 22, 20, 0, 0, 0,
+    LIMB + BONE, 66, 10, 10, 66, 13, 8, 0,
+    DISC + INK, 64, 8, 5, 6, 0, 0, 0,
+    DISC + INK, 69, 8, 5, 6, 0, 0, 0,
+    DISC + HOT, 64, 8, 2, 2, 0, 0, 0,
+    DISC + HOT, 69, 8, 2, 2, 0, 0, 0,
+    BALL + BONE, 106, 7, 22, 20, 0, 0, 0,
+    LIMB + BONE, 106, 10, 10, 106, 13, 8, 0,
+    DISC + INK, 103, 8, 5, 6, 0, 0, 0,
+    DISC + INK, 108, 8, 5, 6, 0, 0, 0,
+    DISC + HOT, 103, 8, 2, 2, 0, 0, 0,
+    DISC + HOT, 108, 8, 2, 2, 0, 0, 0,
+    LIMB + GORE, 57, 40, 5, 62, 43, 5, 0,
+    LIMB + GORE, 57, 43, 5, 62, 46, 5, 0,
+    LIMB + GORE, 110, 43, 5, 115, 40, 5, 0,
+    LIMB + GORE, 110, 46, 5, 115, 43, 5, 0,
+    BALL + PALE, 73, 71, 4, 4, 0, 0, 0,
+    BALL + PALE, 79, 71, 4, 4, 0, 0, 0,
+    BALL + PALE, 86, 71, 4, 4, 0, 0, 0,
+    BALL + PALE, 93, 71, 4, 4, 0, 0, 0,
+    BALL + PALE, 99, 71, 4, 4, 0, 0, 0,
+    BALL + BRASS, 73, 88, 6, 6, 0, 0, 0,
+    BALL + BRASS, 99, 88, 6, 6, 0, 0, 0,
+    LIMB + OXBLOOD, 71, 95, 5, 101, 92, 5, 0,
+    LIMB + OXBLOOD, 70, 100, 5, 102, 97, 5, 0,
+    PIPE + BRONZE, 106, 80, 30, 30, 5, 0, 64,
+    BALL + BRONZE, 106, 71, 6, 6, 0, 0, 0,
+    BALL + BRONZE, 113, 74, 6, 6, 0, 0, 0,
+    BALL + BRONZE, 115, 81, 6, 6, 0, 0, 0,
+    BALL + BRONZE, 112, 87, 6, 6, 0, 0, 0,
+    BALL + BRONZE, 105, 89, 6, 6, 0, 0, 0,
+    BALL + BRONZE, 98, 86, 6, 6, 0, 0, 0,
+    BALL + BRONZE, 97, 79, 6, 6, 0, 0, 0,
+    BALL + BRONZE, 99, 73, 6, 6, 0, 0, 0,
+    BALL + BRASS, 106, 80, 14, 14, 0, 0, 0,
+    DISC + INK, 106, 80, 5, 5, 0, 0, 0,
+    LIMB + INK, 60, 62, 11, 70, 63, 10, 0,
+    LIMB + LEATHER, 61, 61, 12, 65, 61, 11, 0,
+    LIMB + STEEL, 67, 62, 11, 70, 62, 9, 0,
+    LIMB + STEEL, 71, 62, 8, 76, 64, 1, 0,
+    BALL + BRASS, 62, 61, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 60, 2, 66, 62, 2, 0,
+    LIMB + INK, 60, 67, 11, 70, 68, 10, 0,
+    LIMB + LEATHER, 61, 66, 12, 65, 66, 11, 0,
+    LIMB + STEEL, 67, 67, 11, 70, 67, 9, 0,
+    LIMB + STEEL, 71, 67, 8, 76, 69, 1, 0,
+    BALL + BRASS, 62, 66, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 65, 2, 66, 67, 2, 0,
+    LIMB + INK, 60, 72, 11, 70, 73, 10, 0,
+    LIMB + LEATHER, 61, 71, 12, 65, 71, 11, 0,
+    LIMB + STEEL, 67, 72, 11, 70, 72, 9, 0,
+    LIMB + STEEL, 71, 72, 8, 76, 74, 1, 0,
+    BALL + BRASS, 62, 71, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 70, 2, 66, 72, 2, 0,
+    LIMB + INK, 60, 77, 11, 70, 78, 10, 0,
+    LIMB + LEATHER, 61, 76, 12, 65, 76, 11, 0,
+    LIMB + STEEL, 67, 77, 11, 70, 77, 9, 0,
+    LIMB + STEEL, 71, 77, 8, 76, 79, 1, 0,
+    BALL + BRASS, 62, 76, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 75, 2, 66, 77, 2, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_WALKB, 0, 0, 5, 0, 0, 0,
+    PIPE + PALE, 120, 80, 64, 80, 2, 48, 74,
+    PIPE + PALE, 120, 80, 80, 98, 1, 50, 72,
+    PIPE + BONE, 120, 80, 50, 64, 1, 46, 70,
+    LIMB + WHITE, 78, 30, 2, 76, 4, 0, 0,
+    LIMB + WHITE, 86, 34, 2, 86, 0, 0, 0,
+    LIMB + WHITE, 94, 30, 2, 96, 4, 0, 0,
+    BURST, 86, 60, 11, 6, 0, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Rose Lens
+    ART_WHEN, ART_WALKB, 0, 0, 5, 0, 0, 0,
+    BURST, 88, 33, 56, 14, 1, 0, 0,
+    GLOW, 88, 33, 62, 56, ART_STORM, 0, 0,
+    ART_WHEN, ART_ANY, 0, 0, 5, 0, 0, 0,
+    LIMB + BRONZE, 74, 104, 17, 80, 66, 13, 0,
+    LIMB + BRASS, 73, 62, 8, 89, 65, 8, 0,
+    DISC + GLASS, 88, 33, 122, 122, 0, 0, 0,
+    ART_PANES, 88, 33, 122, 122, 0, 0, 0,
+    PIPE + STEEL, 103, 42, 34, 34, 4, 0, 64,
+    PIPE + STEEL, 88, 50, 34, 34, 4, 0, 64,
+    PIPE + STEEL, 73, 42, 34, 34, 4, 0, 64,
+    PIPE + STEEL, 73, 25, 34, 34, 4, 0, 64,
+    PIPE + STEEL, 88, 16, 34, 34, 4, 0, 64,
+    PIPE + STEEL, 103, 25, 34, 34, 4, 0, 64,
+    PIPE + STEEL, 88, 33, 122, 122, 13, 0, 64,
+    PIPE + STEEL, 88, 33, 100, 100, 3, 0, 64,
+    DISC + AMBER, 88, 33, 26, 26, 0, 0, 0,
+    PIPE + STEEL, 88, 33, 30, 30, 4, 0, 64,
+    BALL + BRASS, 88, 2, 13, 13, 0, 0, 0,
+    BALL + BRASS, 57, 33, 13, 13, 0, 0, 0,
+    BALL + BRASS, 119, 33, 13, 13, 0, 0, 0,
+    LIMB + CLOTH, 20, 116, 60, 52, 82, 38, 0,
+    LIMB + CLOTH, 24, 95, 9, 40, 114, 9, 0,
+    LIMB + CLOTH, 30, 90, 9, 45, 107, 9, 0,
+    LIMB + CLOTH, 35, 85, 9, 49, 101, 9, 0,
+    LIMB + OXBLOOD, 39, 80, 12, 55, 97, 12, 0,
+    LIMB + BRASS, 37, 82, 3, 52, 99, 3, 0,
+    LIMB + BRASS, 42, 78, 3, 58, 94, 3, 0,
+    BALL + BONE, 41, 84, 5, 5, 0, 0, 0,
+    BALL + BONE, 45, 88, 5, 5, 0, 0, 0,
+    BALL + BONE, 49, 92, 5, 5, 0, 0, 0,
+    LIMB + LEATHER, 51, 82, 42, 57, 75, 38, 0,
+    LIMB + BRONZE, 43, 76, 9, 60, 88, 9, 0,
+    LIMB + BRASS, 44, 73, 4, 62, 86, 4, 0,
+    BALL + BRASS, 50, 80, 14, 14, 0, 0, 0,
+    BALL + GORE, 50, 80, 8, 8, 0, 0, 0,
+    DISC + PALE, 49, 79, 2, 2, 0, 0, 0,
+    BALL + LEATHER, 59, 69, 42, 40, 0, 0, 0,
+    LIMB + BRONZE, 50, 71, 10, 57, 60, 10, 0,
+    BALL + BRASS, 56, 69, 26, 26, 0, 0, 0,
+    BALL + BRONZE, 56, 69, 19, 19, 0, 0, 0,
+    LIMB + BRASS, 56, 64, 4, 56, 74, 4, 0,
+    LIMB + BRASS, 53, 67, 3, 59, 67, 3, 0,
+    LIMB + STEEL, 64, 10, 9, 57, 3, 0, 0,
+    LIMB + STEEL, 112, 10, 9, 119, 3, 0, 0,
+    LIMB + STEEL, 64, 56, 9, 58, 63, 0, 0,
+    LIMB + STEEL, 112, 56, 9, 119, 63, 0, 0,
+    LIMB + STEEL, 100, 4, 9, 103, 0, 0, 0,
+    LIMB + STEEL, 76, 4, 9, 73, 0, 0, 0,
+    BALL + PALE, 73, 6, 5, 5, 0, 0, 0,
+    BALL + PALE, 63, 16, 5, 5, 0, 0, 0,
+    BALL + PALE, 58, 25, 5, 5, 0, 0, 0,
+    BALL + PALE, 58, 42, 5, 5, 0, 0, 0,
+    BALL + PALE, 63, 51, 5, 5, 0, 0, 0,
+    BALL + PALE, 73, 60, 5, 5, 0, 0, 0,
+    BALL + PALE, 88, 64, 5, 5, 0, 0, 0,
+    BALL + PALE, 103, 60, 5, 5, 0, 0, 0,
+    BALL + PALE, 113, 51, 5, 5, 0, 0, 0,
+    BALL + PALE, 118, 42, 5, 5, 0, 0, 0,
+    BALL + PALE, 118, 25, 5, 5, 0, 0, 0,
+    BALL + PALE, 113, 16, 5, 5, 0, 0, 0,
+    BALL + PALE, 103, 6, 5, 5, 0, 0, 0,
+    BALL + GORE, 88, 2, 8, 8, 0, 0, 0,
+    BALL + GORE, 57, 33, 8, 8, 0, 0, 0,
+    BALL + GORE, 119, 33, 8, 8, 0, 0, 0,
+    BALL + BRASS, 81, 67, 24, 14, 0, 0, 0,
+    BALL + GORE, 81, 67, 10, 8, 0, 0, 0,
+    LIMB + OXBLOOD, 72, 84, 7, 81, 81, 7, 0,
+    LIMB + OXBLOOD, 71, 90, 7, 80, 87, 7, 0,
+    LIMB + OXBLOOD, 70, 96, 7, 79, 93, 7, 0,
+    DISC + INK, 88, 33, 12, 16, 0, 0, 0,
+    DISC + WHITE, 86, 30, 4, 4, 0, 0, 0,
+    LIMB + INK, 60, 62, 11, 70, 63, 10, 0,
+    LIMB + LEATHER, 61, 61, 12, 65, 61, 11, 0,
+    LIMB + STEEL, 67, 62, 11, 70, 62, 9, 0,
+    LIMB + STEEL, 71, 62, 8, 76, 64, 1, 0,
+    BALL + BRASS, 62, 61, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 60, 2, 66, 62, 2, 0,
+    LIMB + INK, 60, 67, 11, 70, 68, 10, 0,
+    LIMB + LEATHER, 61, 66, 12, 65, 66, 11, 0,
+    LIMB + STEEL, 67, 67, 11, 70, 67, 9, 0,
+    LIMB + STEEL, 71, 67, 8, 76, 69, 1, 0,
+    BALL + BRASS, 62, 66, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 65, 2, 66, 67, 2, 0,
+    LIMB + INK, 60, 72, 11, 70, 73, 10, 0,
+    LIMB + LEATHER, 61, 71, 12, 65, 71, 11, 0,
+    LIMB + STEEL, 67, 72, 11, 70, 72, 9, 0,
+    LIMB + STEEL, 71, 72, 8, 76, 74, 1, 0,
+    BALL + BRASS, 62, 71, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 70, 2, 66, 72, 2, 0,
+    LIMB + INK, 60, 77, 11, 70, 78, 10, 0,
+    LIMB + LEATHER, 61, 76, 12, 65, 76, 11, 0,
+    LIMB + STEEL, 67, 77, 11, 70, 77, 9, 0,
+    LIMB + STEEL, 71, 77, 8, 76, 79, 1, 0,
+    BALL + BRASS, 62, 76, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 75, 2, 66, 77, 2, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_WALKA, 0, 0, 5, 0, 0, 0,
+    GLOW, 88, 33, 20, 18, AMBER, 0, 0,
+    LIMB + WHITE, 66, 27, 3, 74, 14, 2, 0,
+    LIMB + WHITE, 65, 34, 1, 65, 36, 1, 0,
+    ART_WHEN, ART_WALKB, 0, 0, 5, 0, 0, 0,
+    GLOW, 88, 33, 50, 50, HOT, 0, 0,
+    GLOW, 88, 33, 50, 44, ART_STORM, 0, 0,
+    BURST, 88, 33, 33, 12, 1, 0, 0,
+    GLOW, 88, 33, 44, 56, ART_STORM, 0, 0,
+    DISC + WHITE, 88, 33, 48, 48, 0, 0, 0,
+    DISC + WHITE, 88, 24, 18, 112, 0, 0, 0,
+    DISC + WHITE, 88, 33, 112, 12, 0, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Drowned Bell
+    ART_WHEN, ART_WALKA, 0, 0, 0, 234, 0, 14,
+    LIMB + CLOTH, 14, 128, 60, 40, 100, 50, 0,
+    LIMB + CLOTH, 20, 116, 60, 52, 82, 38, 0,
+    LIMB + CLOTH, 24, 95, 9, 40, 114, 9, 0,
+    LIMB + CLOTH, 30, 90, 9, 45, 107, 9, 0,
+    LIMB + CLOTH, 35, 85, 9, 49, 101, 9, 0,
+    LIMB + OXBLOOD, 39, 80, 12, 55, 97, 12, 0,
+    LIMB + BRASS, 37, 82, 3, 52, 99, 3, 0,
+    LIMB + BRASS, 42, 78, 3, 58, 94, 3, 0,
+    BALL + BONE, 41, 84, 5, 5, 0, 0, 0,
+    BALL + BONE, 45, 88, 5, 5, 0, 0, 0,
+    BALL + BONE, 49, 92, 5, 5, 0, 0, 0,
+    LIMB + LEATHER, 51, 82, 42, 57, 75, 38, 0,
+    LIMB + BRONZE, 43, 76, 9, 60, 88, 9, 0,
+    LIMB + BRASS, 44, 73, 4, 62, 86, 4, 0,
+    BALL + BRASS, 50, 80, 14, 14, 0, 0, 0,
+    BALL + GORE, 50, 80, 8, 8, 0, 0, 0,
+    DISC + PALE, 49, 79, 2, 2, 0, 0, 0,
+    BALL + LEATHER, 59, 69, 42, 40, 0, 0, 0,
+    LIMB + BRONZE, 50, 71, 10, 57, 60, 10, 0,
+    BALL + BRASS, 56, 69, 26, 26, 0, 0, 0,
+    BALL + BRONZE, 56, 69, 19, 19, 0, 0, 0,
+    LIMB + BRASS, 56, 64, 4, 56, 74, 4, 0,
+    LIMB + BRASS, 53, 67, 3, 59, 67, 3, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_WALKA, 0, 0, 0, 0, 0, 0,
+    LIMB + BONE, 84, 30, 12, 84, 58, 10, 0,
+    BALL + BRASS, 84, 28, 16, 14, 0, 0, 0,
+    LIMB + BRASS, 76, 59, 8, 92, 59, 8, 0,
+    LIMB + STEEL, 84, 92, 10, 84, 100, 16, 0,
+    TURN + VERDIGRIS, 61, 75, 93, 66, 67, 101, 0,
+    TURN + VERDIGRIS, 66, 67, 101, 82, 62, 106, 0,
+    TURN + VERDIGRIS, 82, 62, 106, 93, 51, 117, 0,
+    STAIN, BRONZE, 58, 0, 0, 0, 0, 0,
+    TURN + BRONZE, 92, 50, 118, 95, 50, 118, 0,
+    TURN + BRONZE, 70, 65, 103, 72, 65, 103, 0,
+    BALL + BONE, 74, 80, 14, 13, 0, 0, 0,
+    BALL + BONE, 81, 84, 11, 10, 0, 0, 0,
+    BALL + BONE, 70, 87, 12, 11, 0, 0, 0,
+    BALL + BONE, 97, 70, 11, 10, 0, 0, 0,
+    BALL + BONE, 102, 75, 9, 8, 0, 0, 0,
+    LIMB + MOSS, 104, 94, 5, 106, 99, 3, 0,
+    BALL + BRASS, 53, 93, 5, 5, 0, 0, 0,
+    BALL + BRASS, 60, 93, 5, 5, 0, 0, 0,
+    BALL + BRASS, 67, 93, 5, 5, 0, 0, 0,
+    BALL + BRASS, 74, 93, 5, 5, 0, 0, 0,
+    BALL + BRASS, 81, 93, 5, 5, 0, 0, 0,
+    BALL + BRASS, 88, 93, 5, 5, 0, 0, 0,
+    BALL + BRASS, 95, 93, 5, 5, 0, 0, 0,
+    BALL + BRASS, 102, 93, 5, 5, 0, 0, 0,
+    BALL + BRASS, 109, 93, 5, 5, 0, 0, 0,
+    BALL + BRASS, 116, 93, 5, 5, 0, 0, 0,
+    BALL + VERDIGRIS, 87, 81, 24, 24, 0, 0, 0,
+    LIMB + VERDIGRIS, 87, 84, 14, 87, 88, 11, 0,
+    DISC + INK, 84, 81, 7, 8, 0, 0, 0,
+    DISC + INK, 91, 81, 7, 8, 0, 0, 0,
+    DISC + TEAL, 84, 81, 3, 3, 0, 0, 0,
+    DISC + TEAL, 91, 81, 3, 3, 0, 0, 0,
+    LIMB + INK, 84, 87, 2, 90, 87, 2, 0,
+    LIMB + INK, 85, 86, 1, 85, 88, 1, 0,
+    LIMB + INK, 87, 86, 1, 87, 88, 1, 0,
+    LIMB + INK, 89, 86, 1, 89, 88, 1, 0,
+    PIPE + STEEL, 76, 63, 10, 7, 2, 0, 64,
+    PIPE + STEEL, 72, 66, 7, 9, 2, 0, 64,
+    PIPE + STEEL, 69, 71, 9, 7, 2, 0, 64,
+    LIMB + MOSS, 58, 94, 5, 56, 100, 2, 0,
+    LIMB + MOSS, 62, 94, 5, 63, 99, 2, 0,
+    LIMB + MOSS, 110, 94, 5, 111, 100, 2, 0,
+    LIMB + MOSS, 66, 74, 6, 65, 82, 2, 0,
+    ART_WHEN, ART_WALKB, 0, 0, 0, 228, 0, 6,
+    LIMB + CLOTH, 14, 128, 60, 40, 100, 50, 0,
+    LIMB + CLOTH, 20, 116, 60, 52, 82, 38, 0,
+    LIMB + CLOTH, 24, 95, 9, 40, 114, 9, 0,
+    LIMB + CLOTH, 30, 90, 9, 45, 107, 9, 0,
+    LIMB + CLOTH, 35, 85, 9, 49, 101, 9, 0,
+    LIMB + OXBLOOD, 39, 80, 12, 55, 97, 12, 0,
+    LIMB + BRASS, 37, 82, 3, 52, 99, 3, 0,
+    LIMB + BRASS, 42, 78, 3, 58, 94, 3, 0,
+    BALL + BONE, 41, 84, 5, 5, 0, 0, 0,
+    BALL + BONE, 45, 88, 5, 5, 0, 0, 0,
+    BALL + BONE, 49, 92, 5, 5, 0, 0, 0,
+    LIMB + LEATHER, 51, 82, 42, 57, 75, 38, 0,
+    LIMB + BRONZE, 43, 76, 9, 60, 88, 9, 0,
+    LIMB + BRASS, 44, 73, 4, 62, 86, 4, 0,
+    BALL + BRASS, 50, 80, 14, 14, 0, 0, 0,
+    BALL + GORE, 50, 80, 8, 8, 0, 0, 0,
+    DISC + PALE, 49, 79, 2, 2, 0, 0, 0,
+    BALL + LEATHER, 59, 69, 42, 40, 0, 0, 0,
+    LIMB + BRONZE, 50, 71, 10, 57, 60, 10, 0,
+    BALL + BRASS, 56, 69, 26, 26, 0, 0, 0,
+    BALL + BRONZE, 56, 69, 19, 19, 0, 0, 0,
+    LIMB + BRASS, 56, 64, 4, 56, 74, 4, 0,
+    LIMB + BRASS, 53, 67, 3, 59, 67, 3, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_WALKB, 0, 0, 0, 0, 0, 0,
+    LIMB + BONE, 68, 28, 12, 86, 47, 10, 0,
+    BALL + BRASS, 67, 26, 16, 14, 0, 0, 0,
+    LIMB + BRASS, 80, 52, 8, 93, 44, 8, 0,
+    LIMB + STEEL, 110, 76, 8, 118, 86, 16, 0,
+    TURN + VERDIGRIS, 47, 80, 97, 52, 76, 107, 0,
+    TURN + VERDIGRIS, 52, 76, 107, 66, 82, 122, 0,
+    TURN + VERDIGRIS, 66, 82, 122, 77, 79, 139, 0,
+    STAIN, BRONZE, 58, 0, 0, 0, 0, 0,
+    TURN + BRONZE, 76, 79, 139, 79, 80, 141, 0,
+    TURN + BRONZE, 56, 78, 111, 58, 79, 113, 0,
+    BALL + BONE, 92, 65, 14, 13, 0, 0, 0,
+    BALL + BONE, 99, 69, 11, 10, 0, 0, 0,
+    BALL + BONE, 89, 72, 12, 11, 0, 0, 0,
+    BALL + BONE, 111, 60, 10, 9, 0, 0, 0,
+    BALL + BRASS, 83, 78, 5, 5, 0, 0, 0,
+    BALL + BRASS, 90, 78, 5, 5, 0, 0, 0,
+    BALL + BRASS, 97, 78, 5, 5, 0, 0, 0,
+    BALL + BRASS, 104, 78, 5, 5, 0, 0, 0,
+    BALL + BRASS, 111, 78, 5, 5, 0, 0, 0,
+    BALL + BRASS, 118, 78, 5, 5, 0, 0, 0,
+    BALL + BRASS, 125, 78, 5, 5, 0, 0, 0,
+    BALL + BRASS, 132, 78, 5, 5, 0, 0, 0,
+    BALL + BRASS, 139, 78, 5, 5, 0, 0, 0,
+    BALL + VERDIGRIS, 105, 68, 20, 20, 0, 0, 0,
+    LIMB + VERDIGRIS, 106, 71, 11, 107, 74, 9, 0,
+    DISC + INK, 102, 68, 6, 7, 0, 0, 0,
+    DISC + INK, 108, 67, 6, 7, 0, 0, 0,
+    DISC + TEAL, 102, 68, 3, 3, 0, 0, 0,
+    DISC + TEAL, 108, 67, 3, 3, 0, 0, 0,
+    DISC + INK, 106, 73, 6, 8, 0, 0, 0,
+    ART_WHEN, ART_WALKA, 0, 0, 0, 234, 0, 14,
+    LIMB + INK, 60, 62, 11, 70, 63, 10, 0,
+    LIMB + LEATHER, 61, 61, 12, 65, 61, 11, 0,
+    LIMB + STEEL, 67, 62, 11, 70, 62, 9, 0,
+    LIMB + STEEL, 71, 62, 8, 76, 64, 1, 0,
+    BALL + BRASS, 62, 61, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 60, 2, 66, 62, 2, 0,
+    LIMB + INK, 60, 67, 11, 70, 68, 10, 0,
+    LIMB + LEATHER, 61, 66, 12, 65, 66, 11, 0,
+    LIMB + STEEL, 67, 67, 11, 70, 67, 9, 0,
+    LIMB + STEEL, 71, 67, 8, 76, 69, 1, 0,
+    BALL + BRASS, 62, 66, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 65, 2, 66, 67, 2, 0,
+    LIMB + INK, 60, 72, 11, 70, 73, 10, 0,
+    LIMB + LEATHER, 61, 71, 12, 65, 71, 11, 0,
+    LIMB + STEEL, 67, 72, 11, 70, 72, 9, 0,
+    LIMB + STEEL, 71, 72, 8, 76, 74, 1, 0,
+    BALL + BRASS, 62, 71, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 70, 2, 66, 72, 2, 0,
+    LIMB + INK, 60, 77, 11, 70, 78, 10, 0,
+    LIMB + LEATHER, 61, 76, 12, 65, 76, 11, 0,
+    LIMB + STEEL, 67, 77, 11, 70, 77, 9, 0,
+    LIMB + STEEL, 71, 77, 8, 76, 79, 1, 0,
+    BALL + BRASS, 62, 76, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 75, 2, 66, 77, 2, 0,
+    ART_WHEN, ART_WALKB, 0, 0, 0, 228, 0, 6,
+    LIMB + INK, 60, 62, 11, 70, 63, 10, 0,
+    LIMB + LEATHER, 61, 61, 12, 65, 61, 11, 0,
+    LIMB + STEEL, 67, 62, 11, 70, 62, 9, 0,
+    LIMB + STEEL, 71, 62, 8, 76, 64, 1, 0,
+    BALL + BRASS, 62, 61, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 60, 2, 66, 62, 2, 0,
+    LIMB + INK, 60, 67, 11, 70, 68, 10, 0,
+    LIMB + LEATHER, 61, 66, 12, 65, 66, 11, 0,
+    LIMB + STEEL, 67, 67, 11, 70, 67, 9, 0,
+    LIMB + STEEL, 71, 67, 8, 76, 69, 1, 0,
+    BALL + BRASS, 62, 66, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 65, 2, 66, 67, 2, 0,
+    LIMB + INK, 60, 72, 11, 70, 73, 10, 0,
+    LIMB + LEATHER, 61, 71, 12, 65, 71, 11, 0,
+    LIMB + STEEL, 67, 72, 11, 70, 72, 9, 0,
+    LIMB + STEEL, 71, 72, 8, 76, 74, 1, 0,
+    BALL + BRASS, 62, 71, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 70, 2, 66, 72, 2, 0,
+    LIMB + INK, 60, 77, 11, 70, 78, 10, 0,
+    LIMB + LEATHER, 61, 76, 12, 65, 76, 11, 0,
+    LIMB + STEEL, 67, 77, 11, 70, 77, 9, 0,
+    LIMB + STEEL, 71, 77, 8, 76, 79, 1, 0,
+    BALL + BRASS, 62, 76, 10, 8, 0, 0, 0,
+    LIMB + BRONZE, 66, 75, 2, 66, 77, 2, 0,
+    ART_WHEN, ART_ANY, 0, 0, 0, 0, 0, 0,
+    OUTLINE, 0, 0, 0, 0, 0, 0, 0,
+    ART_WHEN, ART_WALKA, 0, 0, 0, 0, 0, 0,
+    DISC + INK, 74, 80, 6, 5, 0, 0, 0,
+    DISC + INK, 81, 84, 4, 4, 0, 0, 0,
+    DISC + INK, 70, 87, 5, 5, 0, 0, 0,
+    DISC + INK, 97, 70, 4, 4, 0, 0, 0,
+    ART_WHEN, ART_WALKB, 0, 0, 0, 0, 0, 0,
+    DISC + INK, 92, 65, 6, 5, 0, 0, 0,
+    DISC + INK, 99, 69, 4, 4, 0, 0, 0,
+    DISC + INK, 89, 72, 5, 5, 0, 0, 0,
+    PIPE + TEAL, 104, 58, 164, 132, 6, 50, 76,
+    PIPE + TEAL, 104, 58, 204, 176, 4, 46, 78,
+    PIPE + TEAL, 104, 58, 164, 132, 5, 14, 24,
+    PIPE + TEAL, 104, 58, 204, 176, 4, 16, 26,
+    PIPE + WATER, 104, 58, 164, 132, 2, 50, 76,
+    PIPE + WATER, 104, 58, 204, 176, 1, 46, 78,
+    GLOW, 104, 58, 62, 16, WATER, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    // Overlays for walls 2, 4, 5 and 8
+    BALL + BRASS, 8, 4, 7, 7, 0, 0, 0,
+    BALL + BRASS, 24, 4, 7, 7, 0, 0, 0,
+    BALL + BRASS, 40, 4, 7, 7, 0, 0, 0,
+    BALL + BRASS, 56, 4, 7, 7, 0, 0, 0,
+    BALL + GORE, 32, 31, 13, 16, 0, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    GLOW, 32, 26, 34, 22, HOT, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    PIPE + BRASS, 16, 17, 28, 28, 4, 32, 64,
+    LIMB + BRASS, 12, 19, 1, 12, 23, 5, 0,
+    LIMB + BRASS, 16, 14, 1, 16, 18, 5, 0,
+    LIMB + BRASS, 20, 19, 1, 20, 23, 5, 0,
+    LIMB + BRASS, 16, 23, 1, 16, 28, 6, 0,
+    PIPE + BRASS, 27, 40, 11, 15, 3, 0, 64,
+    BALL + BRASS, 27, 36, 8, 8, 0, 0, 0,
+    BALL + BRASS, 3, 4, 5, 5, 0, 0, 0,
+    BALL + BRASS, 3, 22, 5, 5, 0, 0, 0,
+    BALL + BRASS, 3, 41, 5, 5, 0, 0, 0,
+    BALL + BRASS, 3, 60, 5, 5, 0, 0, 0,
+    ART_WHEN, ART_ANY, 0, 0, 0, 0, 1, 255,
+    PIPE + BRASS, 16, 17, 28, 28, 4, 32, 64,
+    LIMB + BRASS, 12, 19, 1, 12, 23, 5, 0,
+    LIMB + BRASS, 16, 14, 1, 16, 18, 5, 0,
+    LIMB + BRASS, 20, 19, 1, 20, 23, 5, 0,
+    LIMB + BRASS, 16, 23, 1, 16, 28, 6, 0,
+    PIPE + BRASS, 27, 40, 11, 15, 3, 0, 64,
+    BALL + BRASS, 27, 36, 8, 8, 0, 0, 0,
+    BALL + BRASS, 3, 4, 5, 5, 0, 0, 0,
+    BALL + BRASS, 3, 22, 5, 5, 0, 0, 0,
+    BALL + BRASS, 3, 41, 5, 5, 0, 0, 0,
+    BALL + BRASS, 3, 60, 5, 5, 0, 0, 0,
+    ART_NEXT, 0, 0, 0, 0, 0, 0, 0,
+    BALL + BRASS, 32, 18, 26, 26, 0, 0, 0,
+    DISC + INK, 32, 18, 18, 18, 0, 0, 0,
+    LIMB + TEAL, 32, 14, 0, 32, 20, 7, 0,
+    GLOW, 32, 36, 40, 20, TEAL, 0, 0,
+]
+
+// ---------------------------------------------------------------- colour and noise
+
+priv fn clamp1(x: f32) -> f32 { if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x } }
+
+priv fn fmin(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+
+priv fn fabs(x: f32) -> f32 { if x < 0.0 { 0.0 - x } else { x } }
+
+priv fn hyp(x: f32, y: f32) -> f32 { std.f32.sqrt(x * x + y * y) }
+
+@overflow(wrap)
+priv fn mod(a: i64, n: i64) -> i64 { ((a % n) + n) % n }
+
+/// `a * k + b * t` for each channel, plus a flat `lift`.
+@inline(never)
+priv fn blend(a: u32, k: f32, b: u32, t: f32, lift: f32) -> u32 {
+    let out: u32 = 255
+    for i in 0u32..3 {
+        let s = (2 - i) * 8
+        let v = ((a >> s) & 255).to_f32() * k + ((b >> s) & 255).to_f32() * t + lift
+        out = (out << 8) | (clamp1(v / 255.0) * 255.0).to_u32()
+    }
+    out
+}
+
+priv fn mix(a: u32, b: u32, t: f32) -> u32 { blend(a, 1.0 - t, b, t, 0.0) }
+
+/// Scales a colour; shadows drift to violet and highlights to candle light.
+priv fn shade(c: u32, f: f32) -> u32 {
+    if f < 1.0 { blend(c, f, 0x301840, 0.22 * (1.0 - f), 0.0) } else { blend(c, f, 0xFFD880, (f - 1.0) * 0.25, 0.0) }
+}
+
+priv fn pal(c: u8) -> u32 { PALETTE[c.to_u64()] }
+
+/// A repeatable random number in 0..1 for a lattice point.
+@inline(never)
+@overflow(wrap)
+priv fn hash(x: i64, y: i64, seed: i64) -> f32 {
+    let h: u64 = (x * 374761393 + y * 668265263 + seed * 974634777).to_u64()
+    h = (h ^ (h >> 13)) * 0xD6E8FEB86659FD93
+    h = (h ^ (h >> 32)) * 0xD6E8FEB86659FD93
+    (h >> 40).to_f32() / 16777216.0
+}
+
+/// Smooth value noise that repeats every `period` lattice cells.
+@inline(never)
+@overflow(wrap)
+priv fn noise(x: f32, y: f32, period: i64, seed: i64) -> f32 {
+    let fx = std.f32.floor(x)
+    let fy = std.f32.floor(y)
+    let tx = x - fx
+    let ty = y - fy
+    tx = tx * tx * (3.0 - 2.0 * tx)
+    ty = ty * ty * (3.0 - 2.0 * ty)
+    let sum = 0.0
+    for j in 0i64..2 {
+        for i in 0i64..2 {
+            let wx = if i == 0 { 1.0 - tx } else { tx }
+            let wy = if j == 0 { 1.0 - ty } else { ty }
+            sum += wx * wy * hash(mod(fx.to_i64() + i, period), mod(fy.to_i64() + j, period), seed)
+        }
+    }
+    sum
+}
+
+/// Three octaves of noise that tile over 64 pixels.
+priv fn cloud(x: f32, y: f32, seed: i64) -> f32 {
+    noise(x / 16.0, y / 16.0, 4, seed) * 0.5 + noise(x / 8.0, y / 8.0, 8, seed + 1) * 0.3
+        + noise(x / 4.0, y / 4.0, 16, seed + 2) * 0.2
+}
+
+/// A sine measured in turns, close enough for drawing.
+priv fn wave(turns: f32) -> f32 {
+    let t = turns - std.f32.floor(turns) - 0.5
+    let s = 0.0 - 16.0 * t * (0.5 - fabs(t))
+    s * (0.775 + 0.225 * fabs(s))
+}
+
+/// The direction of a vector in turns, 0..1.
+priv fn turn_of(dx: f32, dy: f32) -> f32 {
+    let p = dx / (fabs(dx) + fabs(dy) + 0.0001)
+    if dy >= 0.0 { (1.0 - p) * 0.25 } else { (3.0 + p) * 0.25 }
+}
+
+/// Shades with a few light steps and a checker dither, which keeps the pixel-art look.
+priv fn dither(c: u32, f: f32, x: i64, y: i64) -> u32 {
+    shade(c, std.f32.floor(f * 8.0 + if (x + y) % 2 == 0 { 0.3 } else { 0.7 }) / 8.0)
+}
+
+/// Light from the upper left on a surface normal.
+priv fn lit(nx: f32, ny: f32) -> f32 {
+    let d = nx * -0.5 + ny * -0.55 + std.f32.sqrt(clamp1(1.0 - nx * nx - ny * ny)) * 0.67
+    0.34 + clamp1(d) * 0.82 + clamp1(d - 0.9) * 3.5
+}
+
+/// From candle white through amber to red as `t` goes from 0 to 1.
+priv fn fire(t: f32, red: bool) -> u32 {
+    let c: u32 = if t < 0.38 { 0xFFF8D8 } else if t < 0.6 { 0xFFD458 } else if t < 0.83 { 0xFFA828 } else { 0xD04420 }
+    if red { mix(c, 0xD01028, 0.3 + t * 0.55) } else { c | 0xFF000000 }
+}
+
+// ---------------------------------------------------------------- canvas
+
+priv fn blank(w: u64, h: u64) -> Image { Image { w, h, px: Vec.filled(w * h, 0), tag: Vec.filled(w * h, 0), row: 1, top: 0, bottom: 0, left: 0, right: 0 } }
+
+/// Monsters and items are drawn with this many pixels to a script unit, weapons with one and a half, walls with one.
+const ART_ZOOM: u64 = 3
+
+priv fn zoom_of(im: Image) -> f32 { if im.h == 64 { 1.0 } else if im.h == 150 { 1.5 } else { ART_ZOOM.to_f32() } }
+
+@inline(never)
+@overflow(wrap)
+priv fn at(im: Image, x: i64, y: i64) -> u32 {
+    if x < 0 || y < 0 || x >= im.w.to_i64() || y >= im.h.to_i64() { return 0 }
+    im.px[y.to_u64() * im.w + x.to_u64()]
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn put(mut im: Image, x: i64, y: i64, c: u32) {
+    if x < 0 || y < 0 || x >= im.w.to_i64() || y >= im.h.to_i64() { return }
+    let i = y.to_u64() * im.w + x.to_u64()
+    im.px[i] = c
+    if im.tag.len() > 0 {
+        im.tag[i] = im.row
+        if y < im.top { im.top = y }
+        if y > im.bottom { im.bottom = y }
+        if x < im.left { im.left = x }
+        if x > im.right { im.right = x }
+    }
+}
+
+priv fn solid(im: Image, x: i64, y: i64) -> bool {
+    let c = at(im, x, y)
+    c != 0 && c != 0xFF120C12
+}
+
+/// How a palette colour takes light: 0 rough (bark, bone, stone), 1 metal, 2 wet flesh, 3 cloth, 4 glass, 5 glows by itself.
+priv const ART_FINISH: [u8; 32] = [3, 0, 0, 0, 0, 2, 5, 5, 3, 2, 1, 2, 0, 1, 1, 1, 0, 0, 4, 4, 4, 5, 3, 3, 3, 3, 3, 5, 0, 2, 2, 5]
+
+/// Pushes a colour away from its own grey.
+priv fn vivid(c: u32) -> u32 {
+    let grey = (((c >> 16) & 255) * 3 + ((c >> 8) & 255) * 5 + (c & 255) * 2) / 10
+    blend(c, 1.28, grey * 0x10101, -0.28, 0.0)
+}
+
+/// Paints one pixel of a solid with the given surface normal. Large drawings get a surface: grain, folds, pores and shine.
+@inline(never)
+priv fn plot(mut im: Image, x: i64, y: i64, nx: f32, ny: f32, c: u8, extra: f32) {
+    let z = zoom_of(im)
+    if z < 1.2 {
+        put(mut im, x, y, dither(pal(c), lit(nx, ny) + extra + hash(x, y, 7) * 0.16 - 0.08, x, y))
+        return
+    }
+    let kind = ART_FINISH[c.to_u64()]
+    let wx = x.to_f32() / z
+    let wy = y.to_f32() / z
+    // The grain tilts the surface a little.
+    let fine: f32 = if kind == 0 { 1.1 } else if kind == 2 { 0.6 } else { 0.8 }
+    let tall: f32 = if kind == 0 { if c == BONE || c == STONE { 0.9 } else { 0.35 } } else if kind == 3 { 0.5 } else { 0.6 }
+    let rough: f32 = if kind == 0 { if c == BONE { 0.45 } else { 0.75 } } else if kind == 1 { 0.16 } else if kind == 2 { 0.5 } else if kind == 3 { 0.3 } else { 0.0 }
+    let g = noise(wx * fine, wy * tall, 256, 41)
+    let bx = nx + (g - noise((wx + 0.7) * fine, wy * tall, 256, 41)) * rough
+    let by = ny + (g - noise(wx * fine, (wy + 0.7) * tall, 256, 41)) * rough
+    let d = clamp1(bx * -0.5 + by * -0.55 + std.f32.sqrt(clamp1(1.0 - bx * bx - by * by)) * 0.67)
+    let grime = cloud(wx * 1.7, wy * 1.7, 43) - 0.5
+    let f = 0.22 + d * 0.98 + grime * (if kind == 5 || kind == 4 { 0.1 } else { 0.36 })
+    if kind == 1 {
+        // Metal mirrors a pale sky above a dark horizon, and a little of the floor.
+        let up = 0.0 - by
+        f = 0.32 + d * 0.7 + grime * 0.3 + (if up > 0.12 { clamp1(1.0 - fabs(up - 0.42) * 3.2) * 0.42 } else if up > -0.2 { -0.12 } else { clamp1(-0.35 - up) * 0.5 })
+        f += clamp1(d - 0.86) * 6.5
+        if hash((wx * 0.6 + wy * 2.0).to_i64(), (wy * 0.5).to_i64(), 47) > 0.93 { f += 0.2 }
+    } else if kind == 2 {
+        f += clamp1(d - 0.9) * 7.0 * g
+        if fabs(noise(wx * 0.35, wy * 0.35, 256, 45) - 0.5) < 0.025 { f -= 0.2 }
+    } else if kind == 3 {
+        f += (if (x + y / 2) % 3 == 0 { 0.05 } else { -0.02 })
+    } else if kind == 4 {
+        f = f * 0.85 + clamp1(d - 0.88) * 4.0 + clamp1(bx * 0.6 - 0.35) * 0.7
+    } else if kind == 5 { f = 0.75 + d * 0.5 } else if g < 0.2 { f -= 0.16 }
+    let col = vivid(shade(pal(c), std.f32.floor((f + extra) * 20.0 + (if (x + y) % 2 == 0 { 0.3 } else { 0.7 })) / 20.0))
+    // Cold light comes back from the floor.
+    if kind != 5 && by > 0.2 { col = blend(col, 1.0, 0x28486C, (by - 0.2) * 0.55, 0.0) }
+    // The red sky catches the far edge.
+    let rim = clamp1(nx * 0.8 + ny * 0.25 - 0.5) * (if kind == 5 { 0.0 } else { 1.1 })
+    put(mut im, x, y, if rim > 0.0 { blend(col, 1.0, 0xE03038, rim, 0.0) } else { col })
+}
+
+/// Lets the shape painted as row `row` throw a soft shadow down and to the right on what lies under it.
+@overflow(wrap)
+priv fn cast(mut im: Image, row: u16, joined: bool) {
+    let w = im.w.to_i64()
+    for y in im.top..std.num.min(im.bottom + 5, im.h.to_i64()) {
+        for x in im.left..std.num.min(im.right + 5, w) {
+            let i = (y * w + x).to_u64()
+            let t = im.tag[i]
+            if t == row || t == 0 || (joined && t + 1 == row) { continue }
+            let k: i64 = 1
+            while k < 5 {
+                if x >= k && y >= k && im.tag[(((y - k) * w + x) - k + (k / 3)).to_u64()] == row { break }
+                k += 1
+            }
+            if k < 5 && im.px[i] != 0 { im.px[i] = blend(im.px[i], 0.42 + k.to_f32() * 0.12, 0, 0.0, 0.0) }
+        }
+    }
+}
+
+/// Finishes a drawing: eyes and flames light what is around them, upper edges catch light and the outline takes on colour.
+@overflow(wrap)
+priv fn polish(mut im: Image) {
+    let w = im.w.to_i64()
+    let h = im.h.to_i64()
+    // Light is gathered in squares of four pixels.
+    let cw = w / 4 + 1
+    let ch = h / 4 + 1
+    let lamps: Vec<(i64, i64, u32, f32)> = []
+    for cy in 0..ch {
+        for cx in 0..cw {
+            let n: f32 = 0.0
+            let hue: u32 = 0
+            for k in 0i64..16 {
+                let p = at(im, cx * 4 + k % 4, cy * 4 + k / 4) & 0xFFFFFF
+                if p == pal(AMBER) || p == pal(PALE) || p == pal(HOT) || p == pal(TEAL) || p == pal(ART_STORM) || p == 0xFFD458 || p == 0xFFF8D8 {
+                    n += 1.0
+                    hue = if p == pal(PALE) || p == 0xFFF8D8 || p == 0xFFD458 { pal(AMBER) } else { p }
+                }
+            }
+            if n > 0.0 { lamps.push((cx, cy, hue, n / 16.0)) }
+        }
+    }
+    let glow: Vec<[f32; 3]> = Vec.filled((cw * ch).to_u64(), [0.0; 3])
+    for l in lamps {
+        for y in std.num.max(l.1 - 6, 0)..std.num.min(l.1 + 7, ch) {
+            for x in std.num.max(l.0 - 6, 0)..std.num.min(l.0 + 7, cw) {
+                let d = clamp1(1.0 - hyp((x - l.0).to_f32(), (y - l.1).to_f32()) / 6.5)
+                let i = (y * cw + x).to_u64()
+                let v = glow[i]
+                for k in 0u32..3 { v[k.to_u64()] += ((l.2 >> (16 - k * 8)) & 255).to_f32() / 255.0 * l.3 * d * d }
+                glow[i] = v
+            }
+        }
+    }
+    let old = im.px.clone()
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * w + x).to_u64()
+            let c = old[i]
+            if c == 0 { continue }
+            let up = if x > 0 && y > 0 { old[i - w.to_u64() - 1] } else { c }
+            let down = if x < w - 1 && y < h - 1 { old[i + w.to_u64() + 1] } else { c }
+            if c == 0xFF120C12 {
+                // The line around the figure is a dark shade of what it encloses.
+                let side = if up == 0 { down } else if down == 0 { up } else { 0u32 }
+                if side != 0 { im.px[i] = blend(side, 0.2, 0x120C12, 0.7, 0.0) }
+                continue
+            }
+            let out = c
+            if up == 0xFF120C12 || up == 0 { out = blend(out, 1.22, 0xFFFFFF, 0.05, 0.0) } else if down == 0xFF120C12 || down == 0 { out = blend(out, 0.72, 0, 0.0, 0.0) }
+            // Smooth between the squares.
+            let gx = (x.to_f32() - 1.5) / 4.0
+            let gy = (y.to_f32() - 1.5) / 4.0
+            let g: [f32; 3] = [0.0; 3]
+            for k in 0i64..4 {
+                let qx = std.num.max(std.f32.floor(gx).to_i64() + k % 2, 0)
+                let qy = std.num.max(std.f32.floor(gy).to_i64() + k / 2, 0)
+                let t = clamp1(1.0 - fabs(gx - qx.to_f32())) * clamp1(1.0 - fabs(gy - qy.to_f32()))
+                let v = glow[(std.num.min(qy, ch - 1) * cw + std.num.min(qx, cw - 1)).to_u64()]
+                for n in 0..3 { g[n] += v[n] * t }
+            }
+            // Fire keeps its own colours.
+            if g[0] + g[1] + g[2] > 0.02 && c != 0xFFFFF8D8 && c != 0xFFFFD458 && c != 0xFFFFA828 && c != 0xFFD04420 {
+                let done: u32 = 255
+                for n in 0u32..3 {
+                    let v = ((out >> (16 - n * 8)) & 255).to_f32()
+                    let l = clamp1(g[n.to_u64()] * 0.36)
+                    done = (done << 8) | std.num.min((v * (1.0 + l * 0.8) + l * 50.0).to_u32(), 255)
+                }
+                out = done
+            }
+            im.px[i] = out
+        }
+    }
+}
+
+/// A tapering rounded limb.
+@inline(never)
+@overflow(wrap)
+priv fn limb(mut im: Image, x0: f32, y0: f32, r0: f32, x1: f32, y1: f32, r1: f32, c: u8) {
+    let dx = x1 - x0
+    let dy = y1 - y0
+    let len2 = dx * dx + dy * dy + 0.001
+    let big = r0 + r1 + 1.0
+    let z = zoom_of(im)
+    let off = 0.5 - 0.5 / z
+    for y in ((fmin(y0, y1) - big) * z).to_i64()..((fmin(y0, y1) + fabs(dy) + big) * z).to_i64() {
+        for x in ((fmin(x0, x1) - big) * z).to_i64()..((fmin(x0, x1) + fabs(dx) + big) * z).to_i64() {
+            let px = x.to_f32() / z - off - x0
+            let py = y.to_f32() / z - off - y0
+            let t = clamp1((px * dx + py * dy) / len2)
+            let r = r0 + (r1 - r0) * t + 0.4
+            let nx = (px - dx * t) / r
+            let ny = (py - dy * t) / r
+            if nx * nx + ny * ny <= 1.0 { plot(mut im, x, y, nx, ny, c, 0.0) }
+        }
+    }
+}
+
+/// One stretch of a turned shape: every line across it is lit like a cylinder and has dark rims.
+@overflow(wrap)
+priv fn lathe(mut im: Image, p0: f32, lo0: f32, hi0: f32, p1: f32, lo1: f32, hi1: f32, folds: f32, c: u8, lying: bool) {
+    let span = p1 - p0
+    let slope = clamp1((hi1 - lo1 - hi0 + lo0) / (span + 1.0) * 0.25 + 0.5) - 0.5
+    let z = zoom_of(im)
+    for p in (p0 * z).to_i64()..=(p1 * z + z - 1.0).to_i64() {
+        let along = p.to_f32() / z
+        let t = clamp1((along - p0) / span)
+        let lo = lo0 + (lo1 - lo0) * t
+        let hi = hi0 + (hi1 - hi0) * t
+        let first = (lo * z).to_i64()
+        let last = (hi * z + z - 1.0).to_i64()
+        for q in first..=last {
+            let u = clamp1((q - first).to_f32() / ((last - first).to_f32() + 0.01)) * 2.0 - 1.0
+            let extra = if folds > 0.0 { wave(u * folds * 0.125 + along * 0.008) * (if z > 1.2 { 0.3 } else { 0.2 }) } else { 0.0 }
+            if q == first || q == last { extra = -0.35 }
+            if lying {
+                plot(mut im, p, q, 0.0 - slope, u * 0.9, c, extra)
+            } else {
+                plot(mut im, q, p, u * 0.9, 0.0 - slope, c, extra)
+            }
+        }
+    }
+}
+
+priv const ART_HUES: [u32; 5] = [0xE03828, 0xFFB030, 0x3CA898, 0x4068C8, 0xB02058]
+
+/// The operations that work on whole areas: discs, fire, light, stains, outlines and the monk's mouth.
+@overflow(wrap)
+priv fn area(mut im: Image, op: u8, cx: f32, cy: f32, a: f32, b: f32, c: u8, c2: u8) {
+    let z = zoom_of(im)
+    let off = 0.5 - 0.5 / z
+    let whole = op >= LIMB
+    let x0: i64 = if whole { 0 } else { std.num.max(((cx - a * 0.25 - 1.0) * z).to_i64(), 0) }
+    let y0: i64 = if whole { 0 } else { std.num.max(((cy - b * 0.25 - 1.0) * z).to_i64(), 0) }
+    let x1 = if whole { im.w.to_i64() } else { std.num.min(((cx + a * 0.25 + 2.0) * z).to_i64(), im.w.to_i64()) }
+    let y1 = if whole { im.h.to_i64() } else { std.num.min(((cy + b * 0.25 + 2.0) * z).to_i64(), im.h.to_i64()) }
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let wx = x.to_f32() / z - off
+            let wy = y.to_f32() / z - off
+            let dx = wx - cx
+            let dy = wy - cy
+            let r = hyp(dx, dy)
+            let under = at(im, x, y)
+            let m = hyp(dx * 4.0 / a, dy * 4.0 / b)
+            if op < LIMB {
+                if m <= 1.0 {
+                    if op == BALL { plot(mut im, x, y, dx * 4.0 / a, dy * 4.0 / b, c, 0.0) } else { put(mut im, x, y, pal(c) | 0xFF000000) }
+                }
+            } else if op == OUTLINE {
+                // Ink itself gets no line, so a script can outline each layer.
+                let near = solid(im, x - 1, y) || solid(im, x + 1, y) || solid(im, x, y - 1) || solid(im, x, y + 1)
+                if under == 0 && near { put(mut im, x, y, 0xFF120C12) }
+            } else if op == BURST {
+                let turn = turn_of(dx, dy)
+                let ray = fabs(wave(turn * b * 0.5 + 0.25))
+                let t = r / (a * (0.36 + 0.42 * ray * ray * ray + 0.22 * noise(turn * 24.0, a, 24, 5))) + hash(x, y, 6) * 0.1
+                if t < 1.0 { put(mut im, x, y, fire(t, c == 1)) }
+            } else if op == GLOW {
+                let t = std.f32.floor((1.0 - r / a) * 8.0 + hash(x, y, 3) * 0.5) / 8.0
+                if under != 0 && t > 0.0 { put(mut im, x, y, blend(under, 1.0, pal(c), t * b / 64.0, 0.0)) }
+            } else if op == STAIN {
+                // Only metal stains: stone, steel and cloth are too grey. Here cy is the level.
+                let gap = ((under >> 16) & 255).to_i64() - (under & 255).to_i64()
+                if gap * gap > 1000 && cloud(wx * 1.5, wy, 31) > cy * 0.01 {
+                    put(mut im, x, y, mix(under, shade(pal(c2), ((under >> 8) & 255).to_f32() / 110.0), 0.7))
+                }
+            } else if op == FLAME {
+                let up = 0.0 - dy / a
+                if up >= 0.0 && up < 1.0 {
+                    let bend = (noise(dy / 6.0, 0.5, 64, 11) - 0.5) * 0.8 * b * up
+                    let half = b * std.f32.sqrt(1.0 - up) * (0.7 + 0.5 * noise(dx / 3.5, dy / 12.0, 64, 12))
+                    let t = fabs(dx - bend) / (half + 0.3) + up * 0.45
+                    if t < 1.0 { put(mut im, x, y, fire(t, false)) }
+                }
+            } else if op == ART_PANES {
+                if under != 0 && under != 0xFF120C12 && m <= 1.0 {
+                    let pane = cell((wx * 2.0).to_i64(), (wy * 2.0).to_i64(), 77)
+                    let hue: u32 = ART_HUES[pane.1.to_u64() % 5]
+                    put(mut im, x, y, if pane.0 < 1.7 { 0xFF2C2830 } else { shade(hue, ((under >> 8) & 255).to_f32() / 135.0) })
+                }
+            } else if op == ART_VEIL {
+                let strand = noise(wx * 0.7, dy / 11.0 + hash(x, 0, 19) * 9.0, 64, 18)
+                if m <= 1.0 && strand > 0.5 { put(mut im, x, y, dither(0xC01820, strand * 1.9 - 0.55, x, y)) }
+            } else if op == MOUTH {
+                // Rings of teeth around a gullet.
+                let turn = turn_of(dx, dy)
+                if m <= 1.0 {
+                    let tooth = wave(turn * if m > 0.5 { 13.0 } else { 7.0 }) > -0.2
+                    let k = if m > 0.82 { FLESH } else if m > 0.42 && m < 0.52 { GORE } else if m < 0.22 { INK } else if tooth { BONE } else { DEEP }
+                    put(mut im, x, y, shade(pal(k), if m > 0.82 { 0.7 + lit(dx / a * 4.0, dy / b * 4.0) * 0.4 } else { 0.6 + m * 0.5 }))
+                }
+            }
+        }
+    }
+}
+
+/// Runs script number `script` of ART_SCRIPTS for frame `f`.
+@inline(never)
+@overflow(wrap)
+priv fn draw(mut im: Image, script: u64, f: u64) {
+    let i: u64 = 0
+    let part: u64 = 0
+    let on = true
+    let dx = 0.0
+    let dy = 0.0
+    let side = 1.0
+    let last: u8 = 255
+    while i < ART_SCRIPTS.len() && part <= script {
+        let code = ART_SCRIPTS[i]
+        let op = code & 224
+        let c = code & 31
+        let v: [f32; 8] = [0.0; 8]
+        for k in 1..8 { v[k] = ART_SCRIPTS[i + k].to_f32() }
+        i += 8
+        if code == ART_NEXT { part += 1 }
+        if code == ART_NEXT || part < script { continue }
+        if code == ART_WHEN {
+            on = (ART_SCRIPTS[i - 7].to_u64() >> f) & 1 == 1
+            for k in 2..8 {
+                if v[k] > 127.0 { v[k] -= 256.0 }
+            }
+            dx = v[7] + if f == 0 { v[2] } else if f == 1 { 0.0 - v[2] } else { 0.0 }
+            dy = v[5] + if f == 0 { v[3] } else if f == 1 { v[4] } else { 0.0 }
+            side = 1.0 - v[6] * 2.0
+            continue
+        }
+        if !on { continue }
+        im.row += 1
+        im.top = im.h.to_i64()
+        im.bottom = 0
+        im.left = im.w.to_i64()
+        im.right = 0
+        let x = 32.0 + (v[1] - 32.0) * side + dx
+        let y = v[2] + dy
+        if op == LIMB || op == PAIR {
+            let far = 32.0 + (v[4] - 32.0) * side + dx
+            limb(mut im, x, y, v[3] * 0.25, far, v[5] + dy, v[6] * 0.25, c)
+            if op == PAIR { limb(mut im, 64.0 - x, y, v[3] * 0.25, 64.0 - far, v[5] + dy, v[6] * 0.25, c) }
+        } else if op == PIPE {
+            for n in 0..24 {
+                let p = (v[6] + (v[7] - v[6]) * n.to_f32() / 24.0) / 64.0
+                let q = p + (v[7] - v[6]) / 1536.0
+                limb(
+                    mut im,
+                    x + wave(p + 0.25) * v[3] * 0.25,
+                    y + wave(p) * v[4] * 0.25,
+                    v[5] * 0.25,
+                    x + wave(q + 0.25) * v[3] * 0.25,
+                    y + wave(q) * v[4] * 0.25,
+                    v[5] * 0.25,
+                    c,
+                )
+            }
+        } else if op == TURN {
+            lathe(mut im, v[1] + dy, v[2] + dx, v[3] + dx, v[4] + dy, v[5] + dx, v[6] + dx, v[7], c, false)
+        } else if op == ROLL {
+            lathe(mut im, v[1] + dx, v[2] + dy, v[3] + dy, v[4] + dx, v[5] + dy, v[6] + dy, v[7], c, true)
+        } else if op < LIMB {
+            area(mut im, op, x, y, v[3], v[4], c, 0)
+        } else {
+            area(mut im, code, x, y, v[3], v[4], ART_SCRIPTS[i - 3], ART_SCRIPTS[i - 7])
+        }
+        // Flat paint, light and fire throw no shadow.
+        if zoom_of(im) > 1.2 && op != DISC && (op < OUTLINE || code == MOUTH) {
+            let row = im.row
+            cast(mut im, row, last == c)
+        }
+        last = if op < OUTLINE { c } else { 255 }
+    }
+    im.tag = []
+    if zoom_of(im) > 1.2 { polish(mut im) }
+}
+
+/// Leans a sprite around its feet and flashes it, for the hurt frames.
+priv fn recoil(im: Image) -> Image {
+    let out = blank(im.w, im.h)
+    for y in 0..im.h.to_i64() {
+        for x in 0..im.w.to_i64() {
+            let c = at(im, x + (im.h.to_i64() - y) / 9, y)
+            if c != 0 { put(mut out, x, y, blend(c, 0.9, 0xFF6050, 0.22, 0.0)) }
+        }
+    }
+    out.tag = []
+    out
+}
+
+// ---------------------------------------------------------------- walls and flats
+
+/// The nearest cell of a jittered tiling: (distance to its edge, cell id).
+@overflow(wrap)
+priv fn cell(x: i64, y: i64, seed: i64) -> (f32, i64) {
+    let best = 999.0
+    let next = 999.0
+    let id: i64 = 0
+    for k in 0i64..25 {
+        let gx = x / 16 + k % 5 - 2
+        let gy = y / 16 + k / 5 - 2
+        let wrapped = mod(gx, 4) + mod(gy, 4) * 4
+        let d = hyp(
+            x.to_f32() - (gx.to_f32() + 0.1 + hash(wrapped, 0, seed) * 0.8) * 16.0,
+            y.to_f32() - (gy.to_f32() + 0.1 + hash(wrapped, 1, seed) * 0.8) * 16.0,
+        )
+        if d < best {
+            next = best
+            best = d
+            id = wrapped
+        } else if d < next {
+            next = d
+        }
+    }
+    (next - best, id)
+}
+
+/// A one-pixel bevel: light along the top and left of a rectangle, dark along the bottom and right.
+priv fn bevel(x: i64, y: i64, x0: i64, y0: i64, x1: i64, y1: i64) -> f32 {
+    if x < x0 || x > x1 || y < y0 || y > y1 { return 0.0 }
+    if x == x0 || y == y0 { return 0.35 }
+    if x == x1 || y == y1 { return -0.35 }
+    0.0
+}
+
+/// Slate courses of uneven height with broken joints.
+@overflow(wrap)
+priv fn brick(x: i64, y: i64, n: f32) -> u32 {
+    let row: i64 = if y < 13 { 0 } else if y < 23 { 13 } else if y < 36 { 23 } else if y < 45 { 36 } else { 45 }
+    let low: i64 = if y < 13 { 12 } else if y < 23 { 22 } else if y < 36 { 35 } else if y < 45 { 44 } else { 63 }
+    let sx = (x + row * 11) % 64
+    let split = 26 + row % 13
+    let left = if sx < split { 0 } else { split }
+    let right = if sx < split { split - 1 } else { 63 }
+    if y == low || sx == right { return shade(0x22242C, 0.7 + n * 0.6) }
+    let f = 0.24 + hash(row, left, 42) * 0.24 + n * 0.75 + hash(x, y, 43) * 0.14
+    f += bevel(sx, y, left, row, right - 1, low - 1) * 0.7
+    // Rain runs down in thin bright threads.
+    if noise(x.to_f32() / 2.0, y.to_f32() / 32.0, 32, 44) > 0.82 { f += 0.16 }
+    dither(mix(pal(SLATE), 0x705C6C, hash(row, left, 45) * 0.6), f, x, y)
+}
+
+/// How far a pixel lies inside the abbey's pointed arch.
+priv fn arch(dx: f32, y: f32) -> f32 {
+    let side = if y >= 30.0 { 22.0 - dx } else { 29.0 - hyp(dx + 7.0, y - 30.0) }
+    fmin(side, 60.0 - y)
+}
+
+/// Half-width of a falling drop at `y` below its centre, for a drop of radius `r`.
+priv fn drop(y: f32, r: f32) -> f32 {
+    if y > r || y < r * -2.4 { return -1.0 }
+    if y > r * -0.4 { std.f32.sqrt(clamp1(1.0 - y * y / (r * r))) * r } else { (y + r * 2.4) * 0.45 }
+}
+
+/// The abbey's teal sigil: a ring, a drop inside it and four thorns outside.
+priv fn sigil(under: u32, dx: f32, dy: f32, r: f32) -> u32 {
+    let ax = fabs(dx)
+    let d = fabs(hyp(dx, dy) - r)
+    d = fmin(d, fabs(ax - drop(dy - r * 0.2, r * 0.36)))
+    let far = if ax > fabs(dy) { ax } else { fabs(dy) }
+    if far > r && far < r * 1.4 { d = fmin(d, fmin(ax, fabs(dy))) }
+    if d < 0.8 { return 0xFFC0FFF0 }
+    if d < 1.6 { return pal(TEAL) | 0xFF000000 }
+    mix(under, 0x189080, clamp1(1.0 - d / 7.0) * 0.7)
+}
+
+/// One pixel of a texture: 0..8 walls, 9..15 flats, 16..19 more walls, 20..22 more flats.
+@overflow(wrap)
+priv fn texel(k: i64, x: i64, y: i64) -> u32 {
+    let fx = x.to_f32()
+    let fy = y.to_f32()
+    let n = cloud(fx, fy, k * 5)
+    let g = hash(x, y, k) * 0.14
+    let f = 0.15 + n * 0.85 + g
+    // Centred coordinates.
+    let dx = fabs(fx - 31.5)
+    let dy = fabs(fy - 31.5)
+    let r = hyp(dx, dy)
+    let metal = if cloud(fx * 2.0, fy, 91) > 0.56 { mix(pal(BRONZE), pal(VERDIGRIS), 0.75) } else { pal(BRONZE) }
+    if k == 0 { return brick(x, y, n) }
+    if k == 1 {
+        let cover = n + noise(fx / 4.0, fy / 32.0, 16, 52) * 0.25 + g
+        let base = brick(x, y, n)
+        if cover > 0.78 { return dither(mix(pal(MOSS), 0x809048, g * 4.0), f - 0.05, x, y) }
+        return if cover > 0.66 { mix(base, 0x384828, 0.6) } else { base }
+    }
+    if k == 2 {
+        // Bronze bands above and below, and a lozenge between them.
+        if y < 9 || y > 51 { return dither(metal, f + bevel(x, y, -1, if y < 9 { 0 } else { 52 }, 64, if y < 9 { 8 } else { 63 }), x, y) }
+        let d = dx + fabs(fy - 30.5)
+        if d > 9.0 && d < 13.0 { return dither(metal, f + if x + y < 62 { 0.35 } else { -0.1 }, x, y) }
+        if noise(fx / 4.0, fy / 64.0, 16, 61) > 0.66 { f -= 0.16 }
+        if d <= 9.0 || cell(x, y, 63).0 < 0.8 { f -= 0.24 }
+        return dither(pal(OXBLOOD), f, x, y)
+    }
+    if k == 3 {
+        // Carved vertebrae: broad discs with fluted waists.
+        let part = y % 13
+        let across = fabs((x % 32).to_f32() - 15.5)
+        let half = if y < 5 || y > 58 { 16.0 } else if part < 3 { 14.0 } else if part > 4 && part < 10 { 9.0 } else { 11.0 }
+        if across > half { return shade(pal(DEEP), f) }
+        let l = lit(((x % 32).to_f32() - 15.5) / half * 0.95, if part < 2 { -0.3 } else if part > 9 { 0.3 } else { 0.0 })
+        if part == 12 || y == 5 || y == 58 || (half == 9.0 && across.to_i64() % 4 == 2) { l *= 0.5 }
+        if hyp(across - 6.0, part.to_f32() - 1.0) < 1.6 { l = 0.15 }
+        return dither(pal(BONE), l * (0.55 + n * 0.6), x, y)
+    }
+    if k == 4 || k == 8 {
+        let d = arch(dx, fy)
+        if d < -4.0 { return brick(x, y, n) }
+        if d < 0.0 { return dither(pal(STONE), f + if d > -1.0 { -0.35 } else if d < -3.0 { 0.2 } else { 0.0 }, x, y) }
+        if k == 8 {
+            // Light from outside behind a bronze portcullis.
+            let bar = x % 9
+            let rail = (y + 4) % 22
+            if bar > 3 && bar < 7 && y > 6 { return dither(metal, f + (5 - bar).to_f32() * 0.35, x, y) }
+            if rail < 3 && y > 12 { return dither(metal, f + (1 - rail).to_f32() * 0.3, x, y) }
+            return mix(0x082830, 0x80FFE8, clamp1(1.15 - hyp(dx, fy - 36.0) / 30.0 + (n - 0.5) * 0.8))
+        }
+        // A rose window over leaded diamonds.
+        let q = hyp(dx, fy - 26.0)
+        let spin = turn_of(fx - 31.5, fy - 26.0) * 12.0
+        let away = fabs(spin - std.f32.floor(spin + 0.5)) * q * 0.5
+        let glass: u32 = 0xFFC850
+        let lead = fabs(q - 7.5) < 0.7 || fabs(q - 15.0) < 0.7
+        if q > 15.0 {
+            lead = lead || (x + y) % 11 == 0 || mod(x - y, 11) == 3
+            let pick = hash((x + y) / 11, (x - y + 63) / 11, 81)
+            glass = if pick < 0.5 { 0xB02028 } else if pick < 0.75 { 0xE07828 } else { 0x387870 }
+        } else if q > 7.5 {
+            lead = lead || away < 0.55
+            glass = if spin.to_i64() % 2 == 0 { 0xE03828 } else { 0xFFA828 }
+        } else if dx <= drop(fy - 27.5, 3.4) {
+            glass = 0xC01420
+        }
+        return if lead { 0xFF1C1418 } else { shade(glass, 1.3 - q * 0.014 + (f - 0.6) * 0.5) }
+    }
+    if k == 5 || k == 6 {
+        // Two bronze leaves with sunken panels.
+        let lx = x % 32
+        let l = f + bevel(lx, y, 0, 0, 31, 63)
+        for p in 0i64..2 {
+            let y0 = 7 + p * 33
+            let y1 = 33 + p * 24
+            l -= bevel(lx, y, 6, y0, 25, y1)
+            if lx > 6 && lx < 25 && y > y0 && y < y1 { l -= 0.16 }
+        }
+        if x == 31 || x == 32 { l = 0.0 }
+        if k == 5 { return dither(metal, l, x, y) }
+        if r < 19.0 { return sigil(shade(0x1C2A30, f), fx - 31.5, fy - 31.5, 12.0) }
+        if r < 22.0 { return dither(pal(STEEL), f + if x + y < 62 { 0.3 } else { -0.2 }, x, y) }
+        let strap = (y + 28) % 38
+        if strap < 6 { return dither(pal(STEEL), f - 0.1 + bevel(x, strap, -1, 0, 64, 5), x, y) }
+        return dither(metal, l * 0.7, x, y)
+    }
+    if k == 7 {
+        // Stacked 16-pixel treads; blood has dried on each lip.
+        let d = y % 16
+        let joint = (x + y / 16 * 23) % 32
+        f += if d == 0 { 0.4 } else if d < 4 { 0.2 } else if d == 4 || d == 15 || joint == 0 { -0.35 } else { -0.05 }
+        let bloody = d < 8 && noise(fx / 4.0, (y / 16).to_f32(), 16, 101) * 8.0 > d.to_f32() + 2.0
+        return dither(pal(if bloody { OXBLOOD } else { STONE }), if bloody { f - 0.2 } else { f }, x, y)
+    }
+    if k == 9 {
+        let c = cell(x, y, 200)
+        if c.0 < 1.6 { return shade(0x28262C, f) }
+        if c.0 < 3.4 { f += if cell((x + 62) % 64, (y + 62) % 64, 200).1 != c.1 { 0.2 } else { -0.14 } }
+        return dither(mix(pal(SLATE), 0x80686C, hash(c.1, 2, 202)), f - 0.12 + hash(c.1, 1, 202) * 0.24, x, y)
+    }
+    if k == 10 {
+        // Standing water with streaks of sky.
+        let pool = cloud(fx, fy, 214)
+        if pool > 0.55 {
+            let shine = noise(fx / 8.0, fy / 2.0, 32, 215)
+            return dither(0x44505E, if shine > 0.76 { 1.5 } else if shine > 0.62 || pool < 0.57 { 1.0 } else { 0.6 }, x, y)
+        }
+        return dither(pal(DUSK), f + g, x, y)
+    }
+    if k == 11 {
+        let row = y / 16
+        let sx = (x + row * 27) % 64
+        let rot = cloud(fx * 2.0, fy * 2.0, 223)
+        if y % 16 == 15 || sx == 0 || rot > 0.75 { return shade(0x1C1214, 0.8) }
+        f = f * 0.5 + noise(fx / 16.0, fy + n * 2.0, 64, 222) * 0.45 + hash(row, 2, 220) * 0.15 + bevel(sx, y % 16, 1, 0, 63, 14) * 0.5
+        if rot > 0.7 || ((sx + 4) % 56 == 8 && y % 8 == 4) { f *= 0.5 }
+        return dither(if n > 0.56 { mix(pal(WOOD), pal(MOSS), 0.4) } else { pal(WOOD) }, f, x, y)
+    }
+    if k == 12 {
+        let v = cloud(fx + n * 26.0, fy + cloud(fx, fy, 233) * 26.0, 236)
+        let ridge = clamp1(1.0 - fabs(v - 0.5) * 9.0)
+        if ridge > 0.85 && g > 0.05 { return 0xFFE05048 }
+        return dither(0x94101A, 0.36 + v * 0.55 + ridge * 0.3, x, y)
+    }
+    if k == 13 {
+        // Crossing ribs, a bronze boss and coursed webs.
+        let far = if dx > dy { dx } else { dy }
+        if r < 7.5 { return dither(pal(BRONZE), f + wave(r / 5.0 + 0.2) * 0.4, x, y) }
+        let rib = fmin(fabs(dx - dy) * 0.7, 31.5 - far)
+        if rib < 3.0 { return dither(pal(STONE), f + 0.3 - rib * 0.2, x, y) }
+        return dither(pal(SLATE), f * 0.4 + far * 0.013 - if far.to_i64() % 5 == 0 { 0.16 } else { 0.0 }, x, y)
+    }
+    if k == 14 {
+        let hx = x % 16
+        let hy = y % 16
+        if hx > 4 && hy > 4 { return dither(0x701820, f * 0.5 + (hx + hy).to_f32() * 0.02 - 0.2, x, y) }
+        let d = if hx < 5 && hy < 5 { (hx + hy) / 2 } else if hx < 5 { hx } else { hy }
+        return dither(metal, f + 0.4 - d.to_f32() * 0.2, x, y)
+    }
+    if k == 16 {
+        // Drowned brick under a crust of coral.
+        let crust = cell(x * 2 % 64, y * 2 % 64, 301)
+        if n + g > 0.56 { return dither(mix(pal(ART_CORAL), 0xF0C8A0, hash(crust.1, 0, 302) * 0.7), 0.1 + crust.0 * 0.1 + g, x, y) }
+        return mix(brick(x, y, n), 0x1C5450, if n + g > 0.52 { 0.8 } else { 0.4 })
+    }
+    if k == 17 || k == 21 {
+        // Basalt columns with fire in the joints.
+        let c = cell(x, y, k)
+        let heat = cloud(fy, fx, 310)
+        if c.0 < 1.4 && heat > 0.42 { return fire(1.15 - heat, false) }
+        if c.0 < 1.4 { return 0xFF181014 }
+        let warm = if c.0 < 4.5 && heat > 0.42 { 0.35 } else { 0.0 }
+        return dither(mix(pal(ART_BASALT), 0xC04018, warm), f * 0.9 + hash(c.1, 0, k) * 0.35, x, y)
+    }
+    if k == 18 || k == 22 {
+        // Ivory laid in diamonds on walls and in squares underfoot, seamed with gold.
+        let u = if k == 18 { mod(x + y, 32) } else { x % 32 }
+        let v = if k == 18 { mod(x - y, 32) } else { y % 32 }
+        let ring = fabs(hyp(u.to_f32() - 16.0, v.to_f32() - 16.0) - 7.0)
+        if u == 0 || v == 0 || (k == 22 && ring < 0.8) { return dither(pal(BRASS), f + 0.35, x, y) }
+        let vein = fabs(noise(fx / 16.0 + n, fy / 16.0, 4, 320) - 0.5)
+        return dither(0xD8D0C0, 0.62 + n * 0.45 + bevel(u, v, 1, 1, 31, 31) * 0.5 - if vein < 0.02 { 0.18 } else { 0.0 }, x, y)
+    }
+    if k == 19 {
+        // Riveted plates either side of a hanging chain; repeats every 32 pixels.
+        let py = y % 32
+        if dx < 10.0 {
+            let link = fabs(hyp(dx * if y % 16 < 8 { 1.0 } else { 2.2 }, (y % 8).to_f32() * 1.3 - 4.5) - 4.0)
+            return if link < 1.3 { dither(pal(STEEL), 1.2 - link * 0.5 - dx * 0.05, x, y) } else { shade(pal(DEEP), f * 0.7) }
+        }
+        let side = if x < 32 { x } else { x - 42 }
+        if hyp((side % 14).to_f32() - 3.5, (py % 25).to_f32() - 3.5) < 1.8 { return dither(pal(BRASS), 1.2 - (py % 25 - 2).to_f32() * 0.2, x, y) }
+        return dither(metal, f + bevel(side, py, 0, 0, 21, 31), x, y)
+    }
+    if k == 20 {
+        // Raised lozenges inside a heavy frame, with a brass boss.
+        if r < 9.0 { return dither(pal(if r > 6.0 { STEEL } else { BRASS }), f + wave(r / 6.0) * 0.4, x, y) }
+        let tread = mod(x + y, 8) < 2 && mod(x - y, 16) < 8 || mod(x - y, 8) < 2 && mod(x + y, 16) < 8
+        let rim = if dx > 27.0 || dy > 27.0 { 0.2 } else if tread { 0.4 } else { -0.12 }
+        return dither(metal, f + rim + bevel(x, y, 0, 0, 63, 63) - bevel(x, y, 4, 4, 59, 59), x, y)
+    }
+    sigil(dither(pal(DUSK), f + 0.05 + bevel(x, y, 0, 0, 63, 63) - bevel(x, y, 3, 3, 60, 60), x, y), fx - 31.5, fy - 31.5, 19.0)
+}
+
+priv fn tile(k: i64) -> Image {
+    let im = blank(64, 64)
+    for y in 0i64..64 {
+        for x in 0i64..64 { put(mut im, x, y, texel(k, x, y)) }
+    }
+    if k == 2 { draw(mut im, 54, 0) }
+    if k == 4 { draw(mut im, 55, 0) }
+    if k == 5 { draw(mut im, 56, 0) }
+    if k == 8 { draw(mut im, 57, 0) }
+    im
+}
+
+// ---------------------------------------------------------------- the whole set
+
+/// Adds the frames of script `k`: five for a monster, one for a thing.
+priv fn art_frames(mut out: Vec<Image>, k: u64, count: u64) {
+    for f in 0..count {
+        let im = blank(64 * ART_ZOOM, 64 * ART_ZOOM)
+        draw(mut im, k, f)
+        out.push(if f == 3 { recoil(im) } else { im })
+    }
+}
+
+/// Draws the whole set; the order of each list is part of the game's interface.
+pub fn make_art() -> Art {
+    let art = Art { walls: [], flats: [], sprites: [], guns: [] }
+    for k in 0i64..23 {
+        if k < 9 || (k > 15 && k < 20) { art.walls.push(tile(k)) } else { art.flats.push(tile(k)) }
+    }
+    for k in 0..47 {
+        art_frames(mut art.sprites, k, if k == 44 { 2 } else if (k > 2 && k < 11) || (k > 23 && k < 31) || k > 40 { 1 } else { 5 })
+    }
+    for k in 0..14 {
+        let im = blank(240, 150)
+        draw(mut im, 47 + k / 2, k % 2)
+        art.guns.push(im)
+    }
+    art
+}
+
+// ---------------------------------------------------------------- text
+
+/// 5x7 glyphs from '!' to 'Z', one bit per cell, top left cell first in bit 0.
+priv const GLYPHS: [u64; 58] = [
+    0x1004239C4, 0x0, 0x0, 0x0, 0x672222273, 0x0, 0x884, 0x0,
+    0x0, 0x0, 0x84F9080, 0x88600000, 0x70000, 0x18C000000, 0x42222210, 0x3A33AE62E,
+    0x7C84214C4, 0x7E226422E, 0x3A306422E, 0x711F4A988, 0x3A3083C3F, 0x3A317844C, 0x10844423F, 0x3A317462E,
+    0x1910F462E, 0xC6018C0, 0x0, 0x0, 0x0, 0x0, 0x10046422E, 0x0,
+    0x463F8C544, 0x3E5274A4F, 0x3A210862E, 0x3E5294A4F, 0x7E213863F, 0xC213863F, 0x7A31E862E, 0x4631FC631,
+    0x38842108E, 0x19294211C, 0x452519531, 0x7E2108423, 0x4631AD771, 0x4739ACE71, 0x3A318C62E, 0xC217C62F,
+    0x59358C62E, 0x45257C62F, 0x3E307063E, 0x3884212BF, 0x3A318C631, 0x114A8C631, 0x4775AC631, 0x462A22A31,
+    0x388422A31, 0x7E222223F,
+]
+
+/// Writes one line of text into a row-major buffer. Pixels outside it are skipped.
+@overflow(wrap)
+pub fn draw_text(mut buf: [u32], bw: u64, bh: u64, x: i64, y: i64, text: str, color: u32, scale: u64) {
+    let size = scale.to_i64()
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c >= 'a' && c <= 'z' { c -= 32 }
+        if c < '!' || c > 'Z' { continue }
+        let bits = GLYPHS[c.to_u64() - 33]
+        for py in 0..size * 7 {
+            for px in 0..size * 5 {
+                let sx = x + i.to_i64() * size * 6 + px
+                let sy = y + py
+                if (bits >> (py / size * 5 + px / size).to_u64()) & 1 == 1 && sx >= 0 && sy >= 0 && sx < bw.to_i64() && sy < bh.to_i64() {
+                    buf[sy.to_u64() * bw + sx.to_u64()] = color
+                }
+            }
+        }
+    }
+}
+
+test "art has the promised counts, sizes and opacity" {
+    let art = make_art()
+    assert art.walls.len() == 13 && art.flats.len() == 10
+    assert art.sprites.len() == 152 && art.guns.len() == 14
+    for im in art.walls { assert im.px.len() == 4096 && im.px.filter({ c => c >> 24 != 255 }).len() == 0 }
+    for im in art.flats { assert im.px.len() == 4096 && im.px.filter({ c => c >> 24 != 255 }).len() == 0 }
+    for im in art.sprites { assert im.w == 64 * ART_ZOOM && im.h == 64 * ART_ZOOM && im.px.filter({ c => c != 0 && c >> 24 != 255 }).len() == 0 }
+    for im in art.guns { assert im.w == 240 && im.h == 150 && im.px.filter({ c => c != 0 && c >> 24 != 255 }).len() == 0 }
+    let buf: Vec<u32> = Vec.filled(64, 0)
+    draw_text(mut buf, 8, 8, -3, -2, "a'%", 7, 2)
+    assert buf.contains(7)
+}
