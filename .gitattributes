@@ -1,1 +1,3 @@
 * -text
+# Helper scripts, not the game: keep them out of the language count.
+monsters/** linguist-vendored
