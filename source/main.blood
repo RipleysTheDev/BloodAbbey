@@ -1,110 +1,30 @@
 namespace bloodabbey
 
-const BLOCK: u64 = 512
-const BLOCKS: u64 = 4
-
-const USER_KEYS: u64 = 0xFFFFFFFF80000001
-
-fn down(vk: i32) -> bool needs { Win } { Win.key_state(vk) < 0 }
-
-fn acts(s: Settings, action: u64) -> bool needs { Win } {
+fn acts(d: Desk, s: Settings, action: u64) -> bool needs { Win } {
     let a = s.key(action, 0)
     let b = s.key(action, 1)
-    (a != 0 && down(a.to_i32())) || (b != 0 && down(b.to_i32()))
+    (a != 0 && d.down(a.to_i32())) || (b != 0 && d.down(b.to_i32()))
 }
 
 // 1, 0 or -1 from a pair of opposite actions.
-fn axis(s: Settings, more: u64, less: u64) -> f64 needs { Win } {
-    (if acts(s, more) { 1.0f64 } else { 0.0 }) - (if acts(s, less) { 1.0 } else { 0.0 })
+fn axis(d: Desk, s: Settings, more: u64, less: u64) -> f64 needs { Win } {
+    (if acts(d, s, more) { 1.0f64 } else { 0.0 }) - (if acts(d, s, less) { 1.0 } else { 0.0 })
 }
 
-fn load_settings() -> Settings needs { Win } {
-    let s = Settings.new()
-    let size = SETTINGS_SIZE.to_u32()
-    // 8 accepts binary values only.
-    let found = Win.read_setting(USER_KEYS, c"Software\\BloodAbbey", c"settings", 8, 0, mut s, mut size) == 0
-    if found && size == OLD_SETTINGS_SIZE.to_u32() { s = s.upgraded() } else if size != SETTINGS_SIZE.to_u32() { return Settings.new() }
-    if found && s.valid() { s } else { Settings.new() }
-}
-
-fn save_settings(s: Settings) needs { Win } {
-    let _ = Win.write_setting(USER_KEYS, c"Software\\BloodAbbey", c"settings", 3, s, SETTINGS_SIZE.to_u32())
-}
-
-fn load_progress() -> Progress needs { Win } {
-    let p = Progress.none()
-    let size = PROGRESS_SIZE
-    if Win.read_progress(USER_KEYS, c"Software\\BloodAbbey", c"progress", 8, 0, mut p, mut size) == 0 && size == PROGRESS_SIZE { p } else { Progress.none() }
-}
-
-// Queues sound for every block Windows has finished with.
-fn feed(mut m: Mixer, mut samples: [i16], device: u64, headers: u64) needs { Win } {
-    for i in 0..BLOCKS {
-        let at = headers + i * 48
-        let h = WaveHeader { data: 0, length: 0, recorded: 0, user: 0, flags: 0, loops: 0, next: 0, reserved: 0 }
-        Win.get_header(mut h, at, 48)
-        if h.flags & 1 == 0 { continue }
-        m.fill(mut samples)
-        Win.put_samples(h.data, samples, BLOCK * 2)
-        Win.wave_write(device, at, 48)
-    }
-}
-
-// Puts the finished picture on the window.
-fn show(hwnd: u64, s: Screen, info: BitmapInfo) needs { Win } {
-    let r = Rect { left: 0, top: 0, right: 0, bottom: 0 }
-    Win.client_rect(hwnd, mut r)
-    let dc = Win.get_dc(hwnd)
-    // Largest 16:10 picture that fits, with black bars around it.
-    let w = std.num.min(r.right, r.bottom * 8 / 5)
-    let h = w * 5 / 8
-    let x = (r.right - w) / 2
-    let y = (r.bottom - h) / 2
-    Win.stretch_mode(dc, 3)
-    Win.blit(dc, x, y, w, h, 0, 0, VIEW_W.to_i32(), VIEW_H.to_i32(), s.px, info, 0, 0x00CC0020)
-    if x > 0 {
-        Win.fill(dc, 0, 0, x, r.bottom, 0x42)
-        Win.fill(dc, x + w, 0, x + 1, r.bottom, 0x42)
-    }
-    if y > 0 {
-        Win.fill(dc, 0, 0, r.right, y, 0x42)
-        Win.fill(dc, 0, y + h, r.right, y + 1, 0x42)
-    }
-    let _ = Win.release_dc(hwnd, dc)
-}
-
-fn play() -> u8 needs { Win } {
-    Win.dpi_aware()
-    Win.time_period(1)
-    let cls = WndClass { style: 0, pad: 0, wndproc: Win.proc_address(Win.get_module(c"user32.dll"), c"DefWindowProcA"), cls_extra: 0, wnd_extra: 0, instance: 0, icon: 0, cursor: Win.load_cursor(0, 32512), brush: 0, menu: 0, name: c"BloodAbbey".as_ptr() }
-    Win.register_class(cls)
-    let hwnd = Win.create_window(0, c"BloodAbbey", c"BloodAbbey", 0x10CF0000, 120, 60, 1296, 839, 0, 0, 0, 0)
-    if hwnd == 0 { return 1 }
+fn play() -> u8 needs { Win, Xlib, Pulse, std.sys.Host } {
+    let desk = Desk.open()
+    if desk.window == 0 { return 1 }
     let s = Screen.new()
-    let info = BitmapInfo { size: 40, width: VIEW_W.to_i32(), height: 0 - VIEW_H.to_i32(), planes: 1, bits: 32, compression: 0, image_size: 0, xppm: 0, yppm: 0, used: 0, important: 0, colors: 0 }
     // Drawing the monsters takes a moment.
     center(mut s, 142, "WAKING THE ABBEY", 0xFFD02830, 2)
-    show(hwnd, s, info)
+    desk.update()
+    desk.show(s)
     let art = make_art()
     let mixer = Mixer.new()
     let samples: Vec<i16> = Vec.filled<i16>(BLOCK, 0)
-    let device: u64 = 0
-    let format = WaveFormat { tag: 1, channels: 1, rate: 22050, bytes_per_second: 44100, block: 2, bits: 16, extra: 0 }
-    let audible = Win.wave_open(mut device, 0xFFFFFFFF, format, 0, 0, 0) == 0
-    // Zeroed memory outside Blood's heap: headers first, then the samples.
-    let memory = Win.alloc(0x40, BLOCKS * (48 + BLOCK * 2))
-    if audible {
-        for i in 0..BLOCKS {
-            let at = memory + i * 48
-            let h = WaveHeader { data: memory + BLOCKS * 48 + i * BLOCK * 2, length: (BLOCK * 2).to_u32(), recorded: 0, user: 0, flags: 0, loops: 0, next: 0, reserved: 0 }
-            Win.put_header(at, h, 48)
-            Win.wave_prepare(device, at, 48)
-            Win.wave_write(device, at, 48)
-        }
-    }
+    desk.start_sound()
     let g = Game.start(0)
     mixer.load_level(g.track(), g.boss_track())
-    let msg = Msg { hwnd: 0, message: 0, pad: 0, wparam: 0, lparam: 0, time: 0, x: 0, y: 0, extra: 0 }
     let captured = false
     let set = load_settings()
     let menu = Menu.new()
@@ -119,51 +39,38 @@ fn play() -> u8 needs { Win } {
     let released = false
     let pointer = Point { x: 0, y: 0 }
     let last = std.perf.now_ns()
-    while Win.is_window(hwnd) != 0 {
-        while Win.peek(mut msg, 0, 0, 0, 1) != 0 {
-            Win.translate(msg)
-            Win.dispatch(msg)
-        }
+    while desk.is_open() {
+        desk.update()
+        if !desk.is_open() { break }
         let now = std.perf.now_ns()
         let dt = std.num.min((now - last).to_f64() / 1.0e9, 0.05)
         last = now
-        let r = Rect { left: 0, top: 0, right: 0, bottom: 0 }
-        Win.client_rect(hwnd, mut r)
-        let mid = Point { x: r.right / 2, y: r.bottom / 2 }
-        Win.client_to_screen(hwnd, mut mid)
-        let active = Win.foreground() == hwnd
         if full != set.data[FULLSCREEN] {
             full = set.data[FULLSCREEN]
-            if full == 1 {
-                Win.set_style(hwnd, -16, 0x90000000)
-                Win.place(hwnd, 0, 0, 0, Win.metric(0), Win.metric(1), 0x20)
-            } else {
-                Win.set_style(hwnd, -16, 0x10CF0000)
-                Win.place(hwnd, 0, 120, 60, 1296, 839, 0x20)
-            }
+            desk.fill_screen(full == 1)
         }
         let hit: [bool; 7] = [false, false, false, false, false, false, false]
         for i in 0..7 {
-            let on = active && down(watched[i])
+            let on = desk.active && desk.down(watched[i])
             hit[i] = on && !held[i]
             held[i] = on
         }
-        let p = Point { x: 0, y: 0 }
-        Win.cursor_pos(mut p)
+        let p = desk.pointer
+        let mid = desk.mid
         let inp = Input {}
         if menu.open {
-            let wide = std.num.max(std.num.min(r.right, r.bottom * 8 / 5), 1)
+            let wide = std.num.max(std.num.min(desk.wide, desk.high * 8 / 5), 1)
             let press = Press {
                 up: hit[0], down: hit[1], left: hit[2], right: hit[3], enter: hit[4], back: hit[5], click: hit[6], held: held[6],
                 moved: p.x != pointer.x || p.y != pointer.y,
                 x: ((p.x - mid.x) * VIEW_W.to_i32() / wide).to_i64() + VIEW_W.to_i64() / 2,
                 y: ((p.y - mid.y) * VIEW_W.to_i32() / wide).to_i64() + VIEW_H.to_i64() / 2,
             }
-            if !active { menu.waiting = false }
+            if !desk.active { menu.waiting = false }
             if menu.waiting {
                 // Wait until everything is let go, then take the first key pressed.
                 let first: u8 = 0
-                for vk in 1i32..255 { if first == 0 && down(vk) { first = vk.to_u8() } }
+                for vk in 1i32..255 { if first == 0 && desk.down(vk) { first = vk.to_u8() } }
                 if first == 0 { released = true } else if released { press.key = first }
             } else { released = false }
             match menu.step(mut set, press) {
@@ -178,7 +85,8 @@ fn play() -> u8 needs { Win } {
                     g = move fresh
                     mixer.load_level(g.track(), g.boss_track())
                 }
-                .Quit => { Win.destroy(hwnd) }
+                .Begin => { save_settings(set) }
+                .Quit => { desk.close() }
                 .Save => {
                     save_settings(set)
                     mixer.play(20, 1.0)
@@ -186,26 +94,26 @@ fn play() -> u8 needs { Win } {
                 _ => {}
             }
             menu.time += dt
-        } else if hit[5] || !active { menu.pause() }
+        } else if hit[5] || !desk.active { menu.pause() }
         mixer.music = set.data[MUSIC].to_f32() * 0.1
         mixer.effects = set.data[EFFECTS].to_f32() * 0.1
         pointer = p
         if captured == menu.open {
             captured = !menu.open
-            Win.show_cursor(if captured { 0 } else { 1 })
+            desk.capture(captured)
             // The click that chose RESUME should not fire.
             g.cool = std.num.max(g.cool, 0.3)
         } else if captured { inp.turn = (p.x - mid.x).to_f64() * 0.00024 * set.data[MOUSE].to_f64() }
         if captured {
-            Win.set_cursor_pos(mid.x, mid.y)
-            inp.forward = axis(set, 0, 1)
-            inp.strafe = axis(set, 3, 2)
-            inp.turn += axis(set, 5, 4) * dt * 2.6
-            inp.fire = acts(set, 6)
-            inp.open = acts(set, 7)
-            inp.run = acts(set, 8) != (set.data[ALWAYS_RUN] == 1)
-            for w in 0..7 { if acts(set, 9 + w) { inp.weapon = w + 1 } }
-            let map = acts(set, MAP_KEY) && !down(18)
+            desk.center_pointer()
+            inp.forward = axis(desk, set, 0, 1)
+            inp.strafe = axis(desk, set, 3, 2)
+            inp.turn += axis(desk, set, 5, 4) * dt * 2.6
+            inp.fire = acts(desk, set, 6)
+            inp.open = acts(desk, set, 7)
+            inp.run = acts(desk, set, 8) != (set.data[ALWAYS_RUN] == 1)
+            for w in 0..7 { if acts(desk, set, 9 + w) { inp.weapon = w + 1 } }
+            let map = acts(desk, set, MAP_KEY) && !desk.down(18)
             if map && !map_held { g.map = !g.map }
             map_held = map
             if hit[4] && g.phase != .Playing {
@@ -219,7 +127,7 @@ fn play() -> u8 needs { Win } {
         // The way on is saved the moment a level is won.
         let won = g.phase == .Won
         if won && !was_won {
-            let _ = Win.write_progress(USER_KEYS, c"Software\\BloodAbbey", c"progress", 3, g.next().progress(), PROGRESS_SIZE)
+            save_progress(g.next().progress())
         }
         was_won = won
         for i in 0..g.sounds.len() { mixer.play(g.sounds[i].0, g.sounds[i].1) }
@@ -228,18 +136,18 @@ fn play() -> u8 needs { Win } {
         mixer.heat = g.danger().to_f32()
         mixer.rage = g.keeper_rages()
         mixer.dull = if menu.open && menu.started { 0.9 } else { g.dread().to_f32() }
-        if audible { feed(mut mixer, mut samples, device, memory) }
+        desk.feed(mut mixer, mut samples)
         if menu.open && !menu.started { menu.backdrop(mut s, art, g.level) } else { g.draw(mut s, art) }
         if menu.open { menu.draw(set, mut s) } else if g.stage == 0 && g.time < 9.0 && !g.map {
             let k = set.key(MAP_KEY, if set.key(MAP_KEY, 0) != 0 { 0 } else { 1 })
             if k != 0 { center(mut s, 62, "${key_name(k)} SHOWS THE MAP", MENU_BONE, 1) }
         }
         s.brighten(set.data[BRIGHT])
-        show(hwnd, s, info)
+        desk.show(s)
         let spent = (std.perf.now_ns() - now) / 1000000
-        if spent < 15 { Win.sleep((15 - spent).to_u32()) }
+        if spent < 15 { nap(15 - spent) }
     }
     0
 }
 
-pub fn main() -> u8 { provide { Win } { play() } }
+pub fn main() -> u8 { provide { Win, Xlib, Pulse, std.sys.Host } { play() } }

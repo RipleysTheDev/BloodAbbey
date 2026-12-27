@@ -1,0 +1,345 @@
+namespace bloodabbey
+
+const BLOCK: u64 = 512
+const BLOCKS: u64 = 4
+
+const USER_KEYS: u64 = 0xFFFFFFFF80000001
+
+/// Everything the game needs from the system: a window, keys, a mouse and sound. Windows calls are in
+/// win.blood, Linux calls in linux.blood; the branch for the other system is left out of the build.
+pub struct Desk {
+    window: u64
+    // Picture size, whether the window has the keyboard, and the pointer and the middle in the same units.
+    wide: i32
+    high: i32
+    active: bool
+    pointer: Point
+    mid: Point
+    // Sound: the device and its memory on Windows, the stream and its loop on Linux.
+    device: u64
+    memory: u64
+    // Linux only.
+    display: u64
+    context: u64
+    quit: u64
+    image: u64
+    pixels: u64
+    pixmap: u64
+    brush: u64
+    from: u64
+    to: u64
+    hidden: u64
+    codes: [u8; 512]
+    keys: [u8; 32]
+    buttons: u32
+}
+
+/// Opens the window; `window` is 0 when that fails.
+pub fn Desk.open() -> Desk needs { Win, Xlib } {
+    let nowhere = Point { x: 0, y: 0 }
+    let d = Desk { window: 0, wide: 0, high: 0, active: false, pointer: nowhere, mid: nowhere, device: 0, memory: 0, display: 0, context: 0, quit: 0, image: 0, pixels: 0, pixmap: 0, brush: 0, from: 0, to: 0, hidden: 0, codes: [0; 512], keys: [0; 32], buttons: 0 }
+    if std.os.target() is .Windows {
+        Win.dpi_aware()
+        Win.time_period(1)
+        let cls = WndClass { style: 0, pad: 0, wndproc: Win.proc_address(Win.get_module(c"user32.dll"), c"DefWindowProcA"), cls_extra: 0, wnd_extra: 0, instance: 0, icon: 0, cursor: Win.load_cursor(0, 32512), brush: 0, menu: 0, name: c"BloodAbbey".as_ptr() }
+        Win.register_class(cls)
+        d.window = Win.create_window(0, c"BloodAbbey", c"BloodAbbey", 0x10CF0000, 120, 60, 1296, 839, 0, 0, 0, 0)
+    } else {
+        let x = Xlib.open(0)
+        if x == 0 { return d }
+        let visual = Xlib.visual(x, Xlib.screen(x))
+        let shape = Xlib.visual_format(x, visual)
+        if shape == 0 { return d }
+        d.display = x
+        d.window = Xlib.create_window(x, Xlib.root(x), 0, 0, 1280, 800, 0, 0, 0)
+        Xlib.title(x, d.window, c"BloodAbbey")
+        // Key and button presses, so that the window counts as one that takes them, and when it shows.
+        Xlib.listen(x, d.window, 0x8005)
+        d.quit = Xlib.atom(x, c"WM_DELETE_WINDOW", 0)
+        Xlib.protocols(x, d.window, [d.quit], 1)
+        for vk in 1u64..256 {
+            d.codes[vk] = Xlib.key_code(x, key_sym(vk, false))
+            d.codes[256 + vk] = Xlib.key_code(x, key_sym(vk, true))
+        }
+        // The picture goes to the server at its own size and is stretched there.
+        d.pixels = Xlib.alloc(VIEW_W * VIEW_H, 4)
+        d.image = Xlib.image(x, visual, 24, 2, 0, d.pixels, VIEW_W.to_u32(), VIEW_H.to_u32(), 32, 0)
+        d.pixmap = Xlib.pixmap(x, d.window, VIEW_W.to_u32(), VIEW_H.to_u32(), 24)
+        d.brush = Xlib.brush(x, d.pixmap, 0, 0)
+        d.from = Xlib.picture(x, d.pixmap, Xlib.format(x, 1), 0, 0)
+        d.to = Xlib.picture(x, d.window, shape, 0, 0)
+        // An empty pointer picture.
+        let dot = Xlib.pixmap(x, d.window, 1, 1, 1)
+        let dab = Xlib.brush(x, dot, 0, 0)
+        let blank = Xlib.image(x, visual, 1, 2, 0, d.pixels, 1, 1, 32, 0)
+        Xlib.put(x, dot, dab, blank, 0, 0, 0, 0, 1, 1)
+        let none = Ink { pixel: 0, red: 0, green: 0, blue: 0, flags: 0 }
+        d.hidden = Xlib.cursor(x, dot, dot, none, none, 0, 0)
+        Xlib.map(x, d.window)
+        let event: [u64; 24] = [0; 24]
+        while event[0] & 0xFFFFFFFF != 12 { Xlib.next(x, mut event) }
+    }
+    d
+}
+
+pub fn Desk.is_open(d: Desk) -> bool needs { Win } {
+    if std.os.target() is .Windows { Win.is_window(d.window) != 0 } else { d.window != 0 }
+}
+
+pub fn Desk.close(mut d: Desk) needs { Win } {
+    // On Linux the window goes when the game ends, as the frame in hand is still to be drawn.
+    if std.os.target() is .Windows { let _ = Win.destroy(d.window) } else { d.window = 0 }
+}
+
+/// Handles waiting messages, then notes the size, the keys and the pointer.
+pub fn Desk.update(mut d: Desk) needs { Win, Xlib } {
+    if std.os.target() is .Windows {
+        let msg = Msg { hwnd: 0, message: 0, pad: 0, wparam: 0, lparam: 0, time: 0, x: 0, y: 0, extra: 0 }
+        while Win.peek(mut msg, 0, 0, 0, 1) != 0 {
+            Win.translate(msg)
+            Win.dispatch(msg)
+        }
+        let r = Rect { left: 0, top: 0, right: 0, bottom: 0 }
+        Win.client_rect(d.window, mut r)
+        d.wide = r.right
+        d.high = r.bottom
+        d.mid = Point { x: r.right / 2, y: r.bottom / 2 }
+        Win.client_to_screen(d.window, mut d.mid)
+        d.active = Win.foreground() == d.window
+        let _ = Win.cursor_pos(mut d.pointer)
+    } else {
+        let event: [u64; 24] = [0; 24]
+        while Xlib.pending(d.display) > 0 {
+            Xlib.next(d.display, mut event)
+            // The close button.
+            if event[0] & 0xFFFFFFFF == 33 && event[7] == d.quit {
+                d.close()
+                return
+            }
+        }
+        let other: u64 = 0
+        let child: u64 = 0
+        let x: i32 = 0
+        let y: i32 = 0
+        let w: u32 = 0
+        let h: u32 = 0
+        let edge: u32 = 0
+        let depth: u32 = 0
+        Xlib.geometry(d.display, d.window, mut other, mut x, mut y, mut w, mut h, mut edge, mut depth)
+        d.wide = w.to_i32()
+        d.high = h.to_i32()
+        d.mid = Point { x: d.wide / 2, y: d.high / 2 }
+        Xlib.pointer(d.display, d.window, mut other, mut child, mut x, mut y, mut d.pointer.x, mut d.pointer.y, mut d.buttons)
+        Xlib.keys(d.display, mut d.keys)
+        Xlib.focus(d.display, mut other, mut x)
+        d.active = other == d.window
+    }
+}
+
+/// Whether a key or mouse button is held, by its Windows number.
+pub fn Desk.down(d: Desk, vk: i32) -> bool needs { Win } {
+    if std.os.target() is .Windows { Win.key_state(vk) < 0 } else {
+        let button: u32 = match vk { 1 => 256, 2 => 1024, 4 => 512, _ => 0 }
+        if button != 0 { return d.buttons & button != 0 }
+        for i in 0u64..2 {
+            let code = d.codes[i * 256 + vk.to_u64()].to_u64()
+            if code != 0 && (d.keys[code / 8] >> (code % 8).to_u8()) & 1 == 1 { return true }
+        }
+        false
+    }
+}
+
+pub fn Desk.fill_screen(d: Desk, full: bool) needs { Win, Xlib } {
+    if std.os.target() is .Windows {
+        if full {
+            Win.set_style(d.window, -16, 0x90000000)
+            let _ = Win.place(d.window, 0, 0, 0, Win.metric(0), Win.metric(1), 0x20)
+        } else {
+            Win.set_style(d.window, -16, 0x10CF0000)
+            let _ = Win.place(d.window, 0, 120, 60, 1296, 839, 0x20)
+        }
+    } else {
+        let event: [u64; 24] = [0; 24]
+        event[0] = 33
+        event[4] = d.window
+        event[5] = Xlib.atom(d.display, c"_NET_WM_STATE", 0)
+        event[6] = 32
+        event[7] = if full { 1 } else { 0 }
+        event[8] = Xlib.atom(d.display, c"_NET_WM_STATE_FULLSCREEN", 0)
+        event[10] = 1
+        let _ = Xlib.send(d.display, Xlib.root(d.display), 0, 0x180000, event)
+    }
+}
+
+/// Hides the pointer for play, or gives it back.
+pub fn Desk.capture(d: Desk, on: bool) needs { Win, Xlib } {
+    if std.os.target() is .Windows { let _ = Win.show_cursor(if on { 0 } else { 1 }) } else if on {
+        Xlib.set_cursor(d.display, d.window, d.hidden)
+        let _ = Xlib.grab(d.display, d.window, 1, 4, 1, 1, d.window, d.hidden, 0)
+    } else {
+        Xlib.ungrab(d.display, 0)
+        let _ = Xlib.set_cursor(d.display, d.window, 0)
+    }
+}
+
+pub fn Desk.center_pointer(d: Desk) needs { Win, Xlib } {
+    if std.os.target() is .Windows { let _ = Win.set_cursor_pos(d.mid.x, d.mid.y) } else { let _ = Xlib.warp(d.display, 0, d.window, 0, 0, 0, 0, d.mid.x, d.mid.y) }
+}
+
+/// Puts the finished picture on the window.
+pub fn Desk.show(d: Desk, s: Screen) needs { Win, Xlib } {
+    // Largest 16:10 picture that fits, with black bars around it.
+    let w = std.num.min(d.wide, d.high * 8 / 5)
+    let h = w * 5 / 8
+    let x = (d.wide - w) / 2
+    let y = (d.high - h) / 2
+    if std.os.target() is .Windows {
+        let info = BitmapInfo { size: 40, width: VIEW_W.to_i32(), height: 0 - VIEW_H.to_i32(), planes: 1, bits: 32, compression: 0, image_size: 0, xppm: 0, yppm: 0, used: 0, important: 0, colors: 0 }
+        let dc = Win.get_dc(d.window)
+        Win.stretch_mode(dc, 3)
+        Win.blit(dc, x, y, w, h, 0, 0, VIEW_W.to_i32(), VIEW_H.to_i32(), s.px, info, 0, 0x00CC0020)
+        if x > 0 {
+            Win.fill(dc, 0, 0, x, d.high, 0x42)
+            Win.fill(dc, x + w, 0, x + 1, d.high, 0x42)
+        }
+        if y > 0 {
+            Win.fill(dc, 0, 0, d.wide, y, 0x42)
+            Win.fill(dc, 0, y + h, d.wide, y + 1, 0x42)
+        }
+        let _ = Win.release_dc(d.window, dc)
+    } else if w > 0 && h > 0 {
+        Xlib.copy(d.pixels, s.px, VIEW_W * VIEW_H * 4)
+        Xlib.put(d.display, d.pixmap, d.brush, d.image, 0, 0, 0, 0, VIEW_W.to_u32(), VIEW_H.to_u32())
+        Xlib.stretch(d.display, d.from, [VIEW_W.to_i32() * 65536 / w, 0, 0, 0, VIEW_H.to_i32() * 65536 / h, 0, 0, 0, 65536])
+        if x > 0 {
+            Xlib.clear(d.display, d.window, 0, 0, x.to_u32(), 0, 0)
+            Xlib.clear(d.display, d.window, x + w, 0, 0, 0, 0)
+        }
+        if y > 0 {
+            Xlib.clear(d.display, d.window, 0, 0, 0, y.to_u32(), 0)
+            Xlib.clear(d.display, d.window, 0, y + h, 0, 0, 0)
+        }
+        Xlib.compose(d.display, 1, d.from, 0, d.to, 0, 0, 0, 0, x, y, w.to_u32(), h.to_u32())
+        let _ = Xlib.flush(d.display)
+    }
+}
+
+pub fn nap(ms: u64) needs { Win, Xlib } {
+    if std.os.target() is .Windows { Win.sleep(ms.to_u32()) } else { let _ = Xlib.sleep(ms.to_u32() * 1000) }
+}
+
+pub fn Desk.start_sound(mut d: Desk) needs { Win, Pulse } {
+    if std.os.target() is .Windows {
+        let format = WaveFormat { tag: 1, channels: 1, rate: 22050, bytes_per_second: 44100, block: 2, bits: 16, extra: 0 }
+        let device: u64 = 0
+        if Win.wave_open(mut device, 0xFFFFFFFF, format, 0, 0, 0) != 0 { return }
+        d.device = device
+        // Zeroed memory outside Blood's heap: headers first, then the samples.
+        d.memory = Win.alloc(0x40, BLOCKS * (48 + BLOCK * 2))
+        for i in 0..BLOCKS {
+            let at = d.memory + i * 48
+            let h = WaveHeader { data: d.memory + BLOCKS * 48 + i * BLOCK * 2, length: (BLOCK * 2).to_u32(), recorded: 0, user: 0, flags: 0, loops: 0, next: 0, reserved: 0 }
+            Win.put_header(at, h, 48)
+            Win.wave_prepare(device, at, 48)
+            Win.wave_write(device, at, 48)
+        }
+    } else {
+        d.memory = Pulse.new_loop()
+        d.context = Pulse.context(Pulse.api(d.memory), c"BloodAbbey")
+        let _ = Pulse.connect(d.context, 0, 0, 0)
+    }
+}
+
+/// Queues sound for as much room as the system has.
+pub fn Desk.feed(mut d: Desk, mut m: Mixer, mut samples: [i16]) needs { Win, Pulse } {
+    if std.os.target() is .Windows {
+        if d.device == 0 { return }
+        for i in 0..BLOCKS {
+            let at = d.memory + i * 48
+            let h = WaveHeader { data: 0, length: 0, recorded: 0, user: 0, flags: 0, loops: 0, next: 0, reserved: 0 }
+            Win.get_header(mut h, at, 48)
+            if h.flags & 1 == 0 { continue }
+            m.fill(mut samples)
+            Win.put_samples(h.data, samples, BLOCK * 2)
+            Win.wave_write(d.device, at, 48)
+        }
+    } else {
+        while Pulse.turn(d.memory, 0, 0) > 0 {}
+        // The server answers a little later; without one the game stays silent.
+        if Pulse.state(d.context) != 4 { return }
+        if d.device == 0 {
+            d.device = Pulse.stream(d.context, c"BloodAbbey", SoundFormat { kind: 3, rate: 22050, channels: 1 }, 0)
+            let size = (BLOCK * 2).to_u32()
+            Pulse.play(d.device, 0, SoundBuffer { most: 0xFFFFFFFF, target: size * 4, before: size * 2, least: size, fragment: 0xFFFFFFFF }, 0, 0, 0)
+        }
+        if Pulse.stream_state(d.device) != 2 { return }
+        for i in 0..Pulse.room(d.device) / (BLOCK * 2) {
+            m.fill(mut samples)
+            Pulse.write(d.device, samples, BLOCK * 2, 0, 0, 0)
+        }
+    }
+}
+
+// Where Linux keeps the saved files.
+fn save_folder() -> str needs { std.sys.Env } {
+    let set = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+    if set.len() > 0 { return "$set/BloodAbbey" }
+    "${std.sys.Env.var("HOME") ?? "."}/.config/BloodAbbey"
+}
+
+fn write_save(name: str, bytes: [u8]) needs { std.sys.Fs, std.sys.Env } {
+    let folder = save_folder()
+    // A full or locked disk costs the save, not the game.
+    try {
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.write_atomic("$folder/$name", bytes)?
+    } catch { std.sys.IoError { .. } => {} }
+}
+
+fn read_save(name: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Env } { std.sys.Fs.read("${save_folder()}/$name") ?? Vec.new<u8>() }
+
+pub fn load_settings() -> Settings needs { Win, std.sys.Fs, std.sys.Env } {
+    let s = Settings.new()
+    if std.os.target() is .Windows {
+        let size = SETTINGS_SIZE.to_u32()
+        // 8 accepts binary values only.
+        let found = Win.read_setting(USER_KEYS, c"Software\\BloodAbbey", c"settings", 8, 0, mut s, mut size) == 0
+        if found && size == OLD_SETTINGS_SIZE.to_u32() { s = s.upgraded() } else if size != SETTINGS_SIZE.to_u32() { return Settings.new() }
+        if found && s.valid() { s } else { Settings.new() }
+    } else {
+        let kept = read_save("settings")
+        if kept.len() != SETTINGS_SIZE { return s }
+        for i in 0..SETTINGS_SIZE { s.data[i] = kept[i] }
+        if s.valid() { s } else { Settings.new() }
+    }
+}
+
+pub fn save_settings(s: Settings) needs { Win, std.sys.Fs, std.sys.Env } {
+    if std.os.target() is .Windows {
+        let _ = Win.write_setting(USER_KEYS, c"Software\\BloodAbbey", c"settings", 3, s, SETTINGS_SIZE.to_u32())
+    } else { write_save("settings", s.data) }
+}
+
+pub fn load_progress() -> Progress needs { Win, std.sys.Fs, std.sys.Env } {
+    let p = Progress.none()
+    if std.os.target() is .Windows {
+        let size = PROGRESS_SIZE
+        if Win.read_progress(USER_KEYS, c"Software\\BloodAbbey", c"progress", 8, 0, mut p, mut size) == 0 && size == PROGRESS_SIZE { p } else { Progress.none() }
+    } else {
+        let kept = read_save("progress")
+        if kept.len() != PROGRESS_SIZE.to_u64() { return p }
+        for i in 0u64..7 { p.data[i] = 0 }
+        for i in 0..kept.len() { p.data[i / 4] |= kept[i].to_u32() << (i % 4 * 8).to_u32() }
+        p
+    }
+}
+
+pub fn save_progress(p: Progress) needs { Win, std.sys.Fs, std.sys.Env } {
+    if std.os.target() is .Windows {
+        let _ = Win.write_progress(USER_KEYS, c"Software\\BloodAbbey", c"progress", 3, p, PROGRESS_SIZE)
+    } else {
+        let bytes = Vec.new<u8>()
+        for i in 0u64..PROGRESS_SIZE.to_u64() { bytes.push(((p.data[i / 4] >> (i % 4 * 8).to_u32()) & 255).to_u8()) }
+        write_save("progress", bytes)
+    }
+}

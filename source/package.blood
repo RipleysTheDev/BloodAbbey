@@ -9,8 +9,10 @@ Package {
             "GetDC", "ReleaseDC", "GetClientRect", "StretchDIBits", "PatBlt", "SetStretchBltMode",
             "GetAsyncKeyState", "GetForegroundWindow", "GetCursorPos", "SetCursorPos", "ShowCursor",
             "SetProcessDPIAware", "Sleep", "timeBeginPeriod", "waveOutOpen", "waveOutPrepareHeader", "waveOutWrite", "GlobalAlloc", "RtlMoveMemory", "ClientToScreen",
-            "SetWindowLongPtrA", "SetWindowPos", "GetSystemMetrics", "RegGetValueA", "RegSetKeyValueA"
+            "SetWindowLongPtrA", "SetWindowPos", "GetSystemMetrics", "RegGetValueA", "RegSetKeyValueA",
+            "X*", "pa_*", "calloc", "memcpy", "usleep"
         ]
+        linux: Link { libs: ["X11", "Xrender", "pulse"] }
         windows: Link {
             libs: ["user32", "gdi32", "winmm", "kernel32", "advapi32"]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]

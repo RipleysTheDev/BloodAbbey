@@ -77,10 +77,10 @@ fn key_name(k: u8) -> str {
 }
 
 @derive(Copy, Eq)
-pub enum Page { Home, Settings, Controls }
+pub enum Page { Home, Difficulty, Settings, Controls }
 
 @derive(Copy, Eq)
-pub enum MenuAct { Nothing, Moved, Play, Continue, Restart, Quit, Save }
+pub enum MenuAct { Nothing, Moved, Play, Begin, Continue, Restart, Quit, Save }
 
 /// What was pressed this frame. The pointer is in picture coordinates.
 @derive(Copy)
@@ -99,14 +99,19 @@ pub fn Menu.pause(mut m: Menu) {
     m.row = 0
 }
 
-fn Menu.rows(m: Menu) -> u64 { match m.page { .Home => 5 - m.skipped(), .Settings => 9, .Controls => ACTIONS + 2 } }
+fn Menu.rows(m: Menu) -> u64 { match m.page { .Home => 5 - m.skipped(), .Difficulty => 4, .Settings => 9, .Controls => ACTIONS + 2 } }
 
 fn Menu.row_y(m: Menu, row: u64) -> i64 {
-    match m.page { .Home => 146 + row.to_i64() * 24, .Settings => 62 + row.to_i64() * 24, .Controls => 52 + row.to_i64() * 12 }
+    match m.page { .Home | .Difficulty => 146 + row.to_i64() * 24, .Settings => 62 + row.to_i64() * 24, .Controls => 52 + row.to_i64() * 12 }
 }
 
 // Home always has five entries, but without a game to go on with the first is left out.
 fn Menu.skipped(m: Menu) -> u64 { if m.started || m.saved > 0 { 0 } else { 1 } }
+
+// The pages with the title on them.
+fn Menu.front(m: Menu) -> bool { m.page == .Home || m.page == .Difficulty }
+
+fn difficulty_name(d: u64) -> str { match d { 0 => "MERCIFUL", 1 => "NORMAL", _ => "WICKED" } }
 
 pub fn Menu.step(mut m: Menu, mut s: Settings, p: Press) -> MenuAct {
     if m.waiting {
@@ -123,7 +128,7 @@ pub fn Menu.step(mut m: Menu, mut s: Settings, p: Press) -> MenuAct {
     if p.moved || p.click || p.held {
         let tall: i64 = if m.page == .Controls { 12 } else { 24 }
         let y = p.y - m.row_y(0) + 5
-        if y >= 0 && y / tall < rows.to_i64() && p.x > (if m.page == .Home { 20 } else { 80 }) && p.x < 400 {
+        if y >= 0 && y / tall < rows.to_i64() && p.x > (if m.front() { 20 } else { 80 }) && p.x < 400 {
             over = true
             // Dragging a slider keeps hold of it.
             if p.moved && !p.held || p.click { m.row = (y / tall).to_u64() }
@@ -136,6 +141,11 @@ pub fn Menu.step(mut m: Menu, mut s: Settings, p: Press) -> MenuAct {
     let act: MenuAct = if m.row != was { .Moved } else { .Nothing }
     if p.back || (go && m.page != .Home && m.row + 1 == rows) {
         if m.page == .Home { return if m.started { m.play() } else { .Nothing } }
+        if m.page == .Difficulty {
+            m.page = .Home
+            m.row = 1 - m.skipped()
+            return .Moved
+        }
         m.row = (if m.page == .Settings { 2u64 } else { 3 }) - m.skipped()
         m.page = .Home
         return .Save
@@ -149,8 +159,13 @@ pub fn Menu.step(mut m: Menu, mut s: Settings, p: Press) -> MenuAct {
                     return if m.started { .Play } else { .Continue }
                 }
                 1 => {
+                    if !m.started {
+                        m.page = .Difficulty
+                        m.row = s.data[DIFFICULTY].to_u64()
+                        return .Moved
+                    }
                     m.open = false
-                    return if m.started { .Restart } else { .Play }
+                    return .Restart
                 }
                 2 => { m.page = .Settings }
                 3 => { m.page = .Controls }
@@ -158,6 +173,12 @@ pub fn Menu.step(mut m: Menu, mut s: Settings, p: Press) -> MenuAct {
             }
             m.row = 0
             return .Moved
+        }
+        .Difficulty => {
+            if !go { return act }
+            s.data[DIFFICULTY] = m.row.to_u8()
+            m.open = false
+            return .Begin
         }
         .Settings => {
             let fresh = Settings.new()
@@ -215,7 +236,7 @@ pub fn Menu.backdrop(m: Menu, mut s: Screen, art: Art, level: Level) {
 }
 
 pub fn Menu.draw(m: Menu, set: Settings, mut s: Screen) {
-    if m.page != .Home { tint(mut s, 0xFF240408, 190) } else {
+    if !m.front() { tint(mut s, 0xFF240408, 190) } else {
         // Darkness closes in from the top and the left, where the words are.
         if m.started { tint(mut s, 0xFF240408, 90) }
         for y in 0..VIEW_H {
@@ -229,7 +250,7 @@ pub fn Menu.draw(m: Menu, set: Settings, mut s: Screen) {
             fill_rect(mut s, x.to_u64(), 298 - (rise * 290.0).to_u64(), 1 + i % 2, 1 + i % 2, if rise > 0.6 { 0xFF7A1C18 } else if i % 3 == 0 { 0xFFFFB040 } else { 0xFFE05028 })
         }
     }
-    if m.page == .Home {
+    if m.front() {
         for i in 0i64..5 { draw_text(mut s.px, VIEW_W, VIEW_H, 32 + i % 2 * 4, 20 + i / 2 * 4, TITLE, 0xFF0C0206, 7) }
         draw_text(mut s.px, VIEW_W, VIEW_H, 33, 22, TITLE, 0xFFD02830, 7)
         // The letters are lit from above and chipped.
@@ -254,7 +275,7 @@ pub fn Menu.draw(m: Menu, set: Settings, mut s: Screen) {
         let y = m.row_y(i)
         let on = i == m.row
         let ink = if on { MENU_AMBER } else { MENU_BONE }
-        if on && m.page == .Home {
+        if on && m.front() {
             // A nail points at the choice, and blood runs under it.
             fill_rect(mut s, 22, y.to_u64() + 5, 16, 3, 0xFFC8C0B8)
             fill_rect(mut s, 20, y.to_u64() + 2, 3, 9, 0xFF8A8488)
@@ -263,10 +284,10 @@ pub fn Menu.draw(m: Menu, set: Settings, mut s: Screen) {
         } else if on { fill_rect(mut s, 80, (y - (if m.page == .Controls { 3 } else { 5 })).to_u64(), 320, if m.page == .Controls { 12 } else { 24 }, 0xFF4A1018) }
         if m.page == .Home {
             label(mut s, 46, y, match i + m.skipped() { 0 => if m.started { "RESUME" } else if m.saved == SECRET { "CONTINUE  HIDDEN LEVEL" } else { "CONTINUE  LEVEL ${m.saved + 1}" }, 1 => if m.started { "RESTART LEVEL" } else { "NEW GAME" }, 2 => "SETTINGS", 3 => "CONTROLS", _ => "QUIT" }, ink, 2)
-        } else if i + 1 == m.rows() { center(mut s, y, "BACK", ink, if m.page == .Settings { 2 } else { 1 }) } else if i + 2 == m.rows() { center(mut s, y, "RESET TO DEFAULTS", ink, if m.page == .Settings { 2 } else { 1 }) } else if m.page == .Settings {
+        } else if m.page == .Difficulty { label(mut s, 46, y, if i == 3 { "BACK" } else { difficulty_name(i) }, ink, 2) } else if i + 1 == m.rows() { center(mut s, y, "BACK", ink, if m.page == .Settings { 2 } else { 1 }) } else if i + 2 == m.rows() { center(mut s, y, "RESET TO DEFAULTS", ink, if m.page == .Settings { 2 } else { 1 }) } else if m.page == .Settings {
             label(mut s, 92, y, match i { 0 => "DIFFICULTY", 1 => "MOUSE SPEED", 2 => "MUSIC", 3 => "EFFECTS", 4 => "BRIGHTNESS", 5 => "ALWAYS RUN", _ => "FULL SCREEN" }, ink, 2)
             let v = set.data[setting_at(i)]
-            if i == 0 { label(mut s, 264, y, match v { 0 => "MERCIFUL", 1 => "NORMAL", _ => "WICKED" }, ink, 2) } else if i >= ALWAYS_RUN { label(mut s, 264, y, if v == 1 { "ON" } else { "OFF" }, ink, 2) } else {
+            if i == 0 { label(mut s, 264, y, difficulty_name(v.to_u64()), ink, 2) } else if i >= ALWAYS_RUN { label(mut s, 264, y, if v == 1 { "ON" } else { "OFF" }, ink, 2) } else {
                 let long = v.to_u64() * 120 / most(i).to_u64()
                 fill_rect(mut s, 264, y.to_u64() + 4, 120, 6, 0xFF100408)
                 fill_rect(mut s, 264, y.to_u64() + 4, long, 6, 0xFFD02830)
@@ -283,6 +304,10 @@ pub fn Menu.draw(m: Menu, set: Settings, mut s: Screen) {
     }
     // The game's own numbers are down there while it is paused.
     if m.started && m.page == .Home { return }
+    if m.page == .Difficulty {
+        center(mut s, 286, match m.row { 0 => "THEY HIT YOU SOFTER. NO ONE WILL KNOW.", 1 => "THE WAY IT WAS MEANT TO HURT", 2 => "THEY HIT HARDER, AND THEY ENJOY IT", _ => "SECOND THOUGHTS ARE HEALTHY" }, MENU_DIM, 1)
+        return
+    }
     center(mut s, 286, if m.waiting { "ESC TO CANCEL" } else if m.page == .Controls { "PICK A KEY AND PRESS ENTER OR CLICK TO CHANGE IT" } else { "ARROWS AND ENTER, OR THE MOUSE" }, MENU_DIM, 1)
 }
 
@@ -360,14 +385,8 @@ test "settings stay in range and every page leads back" {
 test "a saved game puts continue first" {
     let m = Menu.new()
     let s = Settings.new()
-    assert m.step(mut s, Press { enter: true }) == .Play
-    m = Menu.new()
     m.saved = 11
     assert m.rows() == 5
-    m.row = 1
-    assert m.step(mut s, Press { enter: true }) == .Play
-    m.open = true
-    m.row = 0
     assert m.step(mut s, Press { enter: true }) == .Continue
     assert !m.open
     m.pause()
@@ -377,14 +396,39 @@ test "a saved game puts continue first" {
     assert m.step(mut s, Press { enter: true }) == .Restart
 }
 
+test "a new game asks how hard it should be" {
+    let m = Menu.new()
+    let s = Settings.new()
+    assert m.step(mut s, Press { enter: true }) == .Moved
+    // It starts on the last choice, and nothing begins until one is made.
+    assert m.page == .Difficulty && m.row == 1 && m.open
+    assert m.step(mut s, Press { back: true }) == .Moved
+    assert m.page == .Home && m.row == 0 && m.open && s.data[DIFFICULTY] == 1
+    m.saved = 11
+    m.row = 1
+    m.step(mut s, Press { enter: true })
+    m.step(mut s, Press { down: true })
+    assert m.step(mut s, Press { enter: true }) == .Begin
+    assert !m.open && s.data[DIFFICULTY] == 2 && s.valid()
+    // The last row leads back, with the pointer too.
+    m = Menu.new()
+    m.step(mut s, Press { enter: true })
+    assert m.row == 2
+    assert m.step(mut s, Press { click: true, held: true, x: 60, y: m.row_y(3) }) == .Moved
+    assert m.page == .Home && m.open
+    m.step(mut s, Press { enter: true })
+    assert m.step(mut s, Press { click: true, held: true, x: 60, y: m.row_y(0) }) == .Begin
+    assert s.data[DIFFICULTY] == 0
+}
+
 test "every menu page draws, and every key has a name" {
     let s = Screen.new()
     let m = Menu.new()
     let set = Settings.new()
     for started in 0..2 {
         m.started = started == 1
-        for page in 0..3 {
-            m.page = match page { 0 => .Home, 1 => .Settings, _ => .Controls }
+        for page in 0..4 {
+            m.page = match page { 0 => .Home, 1 => .Settings, 2 => .Difficulty, _ => .Controls }
             for i in 0..m.rows() {
                 m.row = i
                 m.time += 1.7

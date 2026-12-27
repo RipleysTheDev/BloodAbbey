@@ -1,0 +1,91 @@
+namespace bloodabbey
+
+// Direct calls to the Linux window system (X11, which Wayland desktops also run) and sound server.
+@repr(C) @derive(Copy)
+pub struct SoundFormat { kind: u32, rate: u32, channels: u8 }
+
+@repr(C) @derive(Copy)
+pub struct SoundBuffer { most: u32, target: u32, before: u32, least: u32, fragment: u32 }
+
+@repr(C) @derive(Copy)
+pub struct Ink { pixel: u64, red: u16, green: u16, blue: u16, flags: u16 }
+
+pub extern service Xlib {
+    fn open(name: u64) -> u64 = "XOpenDisplay";
+    fn screen(d: u64) -> i32 = "XDefaultScreen";
+    fn root(d: u64) -> u64 = "XDefaultRootWindow";
+    fn visual(d: u64, screen: i32) -> u64 = "XDefaultVisual";
+    fn create_window(d: u64, parent: u64, x: i32, y: i32, w: u32, h: u32, border: u32, edge: u64, back: u64) -> u64 = "XCreateSimpleWindow";
+    fn title(d: u64, w: u64, name: std.ffi.CStr) -> i32 = "XStoreName";
+    fn listen(d: u64, w: u64, mask: i64) -> i32 = "XSelectInput";
+    fn map(d: u64, w: u64) -> i32 = "XMapWindow";
+    fn atom(d: u64, name: std.ffi.CStr, only_known: i32) -> u64 = "XInternAtom";
+    fn protocols(d: u64, w: u64, @ptr atoms: [u64], n: i32) -> i32 = "XSetWMProtocols";
+    fn pending(d: u64) -> i32 = "XPending";
+    fn next(d: u64, @ptr mut event: [u64]) -> i32 = "XNextEvent";
+    fn send(d: u64, w: u64, spread: i32, mask: i64, @ptr event: [u64]) -> i32 = "XSendEvent";
+    fn geometry(d: u64, w: u64, mut root: u64, mut x: i32, mut y: i32, mut wide: u32, mut high: u32, mut border: u32, mut depth: u32) -> i32 = "XGetGeometry";
+    fn focus(d: u64, mut w: u64, mut revert: i32) -> i32 = "XGetInputFocus";
+    fn keys(d: u64, @ptr mut keys: [u8]) -> i32 = "XQueryKeymap";
+    fn key_code(d: u64, sym: u64) -> u8 = "XKeysymToKeycode";
+    fn pointer(d: u64, w: u64, mut root: u64, mut child: u64, mut rx: i32, mut ry: i32, mut x: i32, mut y: i32, mut buttons: u32) -> i32 = "XQueryPointer";
+    fn warp(d: u64, from: u64, to: u64, sx: i32, sy: i32, sw: u32, sh: u32, x: i32, y: i32) -> i32 = "XWarpPointer";
+    fn grab(d: u64, w: u64, owner: i32, mask: u32, pointer_mode: i32, key_mode: i32, confine: u64, cursor: u64, time: u64) -> i32 = "XGrabPointer";
+    fn ungrab(d: u64, time: u64) -> i32 = "XUngrabPointer";
+    fn cursor(d: u64, source: u64, mask: u64, fore: Ink, back: Ink, x: u32, y: u32) -> u64 = "XCreatePixmapCursor";
+    fn set_cursor(d: u64, w: u64, cursor: u64) -> i32 = "XDefineCursor";
+    fn pixmap(d: u64, w: u64, wide: u32, high: u32, depth: u32) -> u64 = "XCreatePixmap";
+    fn brush(d: u64, w: u64, mask: u64, values: u64) -> u64 = "XCreateGC";
+    fn image(d: u64, visual: u64, depth: u32, format: i32, offset: i32, data: u64, w: u32, h: u32, pad: i32, line: i32) -> u64 = "XCreateImage";
+    fn put(d: u64, to: u64, brush: u64, image: u64, sx: i32, sy: i32, x: i32, y: i32, w: u32, h: u32) -> i32 = "XPutImage";
+    fn clear(d: u64, w: u64, x: i32, y: i32, wide: u32, high: u32, tell: i32) -> i32 = "XClearArea";
+    fn flush(d: u64) -> i32 = "XFlush";
+    fn format(d: u64, kind: i32) -> u64 = "XRenderFindStandardFormat";
+    fn visual_format(d: u64, visual: u64) -> u64 = "XRenderFindVisualFormat";
+    fn picture(d: u64, of: u64, format: u64, mask: u64, values: u64) -> u64 = "XRenderCreatePicture";
+    fn stretch(d: u64, picture: u64, @ptr matrix: [i32]) = "XRenderSetPictureTransform";
+    fn compose(d: u64, op: i32, from: u64, mask: u64, to: u64, sx: i32, sy: i32, mx: i32, my: i32, x: i32, y: i32, w: u32, h: u32) = "XRenderComposite";
+    fn sleep(us: u32) -> i32 = "usleep";
+    fn alloc(n: u64, size: u64) -> u64 = "calloc";
+    fn copy(to: u64, @ptr from: [u32], size: u64) -> u64 = "memcpy";
+}
+
+pub extern service Pulse {
+    fn new_loop() -> u64 = "pa_mainloop_new";
+    fn api(l: u64) -> u64 = "pa_mainloop_get_api";
+    fn turn(l: u64, block: i32, result: u64) -> i32 = "pa_mainloop_iterate";
+    fn context(api: u64, name: std.ffi.CStr) -> u64 = "pa_context_new";
+    fn connect(c: u64, server: u64, flags: u32, spawn: u64) -> i32 = "pa_context_connect";
+    fn state(c: u64) -> i32 = "pa_context_get_state";
+    fn stream(c: u64, name: std.ffi.CStr, format: SoundFormat, map: u64) -> u64 = "pa_stream_new";
+    fn play(s: u64, device: u64, buffer: SoundBuffer, flags: u32, volume: u64, along: u64) -> i32 = "pa_stream_connect_playback";
+    fn stream_state(s: u64) -> i32 = "pa_stream_get_state";
+    fn room(s: u64) -> u64 = "pa_stream_writable_size";
+    fn write(s: u64, @ptr data: [i16], size: u64, free: u64, offset: i64, seek: i32) -> i32 = "pa_stream_write";
+}
+
+// The X11 name of a key, from the Windows number that the settings use. Some keys come in pairs.
+fn key_sym(vk: u64, second: bool) -> u64 {
+    if second { return match vk { 13 => 0xFF8D, 16 => 0xFFE2, 17 => 0xFFE4, 18 => 0xFFEA, _ => 0 } }
+    if vk >= 65 && vk <= 90 { return vk + 32 }
+    if vk >= 48 && vk <= 57 { return vk }
+    if vk >= 96 && vk <= 105 { return 0xFFB0 + vk - 96 }
+    if vk >= 106 && vk <= 111 { return 0xFFAA + vk - 106 }
+    if vk >= 112 && vk <= 123 { return 0xFFBE + vk - 112 }
+    match vk {
+        8 => 0xFF08, 9 => 0xFF09, 13 => 0xFF0D, 16 => 0xFFE1, 17 => 0xFFE3, 18 => 0xFFE9, 20 => 0xFFE5, 27 => 0xFF1B, 32 => 0x20,
+        33 => 0xFF55, 34 => 0xFF56, 35 => 0xFF57, 36 => 0xFF50, 37 => 0xFF51, 38 => 0xFF52, 39 => 0xFF53, 40 => 0xFF54,
+        45 => 0xFF63, 46 => 0xFFFF, 186 => 0x3B, 187 => 0x3D, 188 => 0x2C, 189 => 0x2D, 190 => 0x2E, 191 => 0x2F,
+        219 => 0x5B, 221 => 0x5D, 222 => 0x27,
+        _ => 0
+    }
+}
+
+test "every key the game starts with exists on Linux too" {
+    let s = Settings.new()
+    for action in 0u64..17 { for spare in 0u64..2 {
+        let k = s.key(action, spare).to_u64()
+        assert k <= 4 || key_sym(k, false) != 0
+    } }
+    assert key_sym(87, false) == 0x77 && key_sym(27, false) == 0xFF1B && key_sym(96, false) == 0xFFB0 && key_sym(16, true) == 0xFFE2
+}
