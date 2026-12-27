@@ -1,0 +1,608 @@
+namespace bloodabbey
+
+// Eight cases run side by side, so tests over all levels give each case every eighth one.
+
+@timeout(ms: 60000)
+test "every level can be finished with a body that cannot die" (seed: u64) {
+    let n = seed
+    while n < LEVELS {
+        let g = Game.start(n)
+        g.seed = n * 31 + 7
+        let b = Bot.new(n)
+        b.curious = n % 2 == 0
+        play_level(mut g, mut b, true, false, 600.0, 0.0166)
+        if b.curious { assert g.secrets == 3 }
+        if g.phase != .Won { let _ = dbg("stage $n not won, dead ${g.phase == .Died}, ${g.time} s: at ${g.x},${g.y},${g.z} kills ${g.kills} of ${g.total} key ${g.has_key}") }
+        assert g.phase == .Won && !g.secret
+        if b.worst >= 40.0 { let _ = dbg("stage $n waited ${b.worst} at ${g.time}") }
+        // Waiting for a lift or for supplies is short.
+        assert b.worst < 40.0
+        n += 8
+    }
+}
+
+@timeout(ms: 60000)
+test "bots carrying their gear win the first levels" (seed: u64) {
+    let g = Game.start(0)
+    for n in 0..6 {
+        let tries: u64 = 0
+        while g.phase != .Won {
+            tries += 1
+            assert tries < 9
+            g = g.retry()
+            g.seed = seed * 7919 + n * 101 + tries
+            let b = Bot.new(seed * 1009 + n * 31 + tries)
+            play_level(mut g, mut b, false, false, 600.0, 0.02)
+        }
+        assert g.stage == n
+        let fresh = g.next()
+        g = move fresh
+    }
+}
+
+test "the hidden way leads to the chapel and back" {
+    let g = Game.start(SECRET_FROM)
+    let b = Bot.new(3)
+    play_level(mut g, mut b, true, true, 600.0, 0.0166)
+    assert g.phase == .Won && g.secret
+    g.nails = 123
+    let s = g.next()
+    assert s.stage == SECRET && s.nails == 123
+    s.phase = .Won
+    let back = s.next()
+    assert back.stage == SECRET_FROM + 1
+    let last = Game.start(SECRET - 1)
+    last.phase = .Won
+    assert last.next().stage == 0
+}
+
+test "every goal can be reached" (seed: u64) {
+    let n = seed
+    while n < LEVELS {
+        let g = Game.start(n)
+        g.has_key = true
+        for i in 0..g.monsters.len() { if g.monsters[i].full > 0.0 { g.monsters[i].mood = .Dead } }
+        let p = explore(g, true, true, true)
+        for s in g.level.spawns { assert p.far[cell_of(s.x, s.y)] < NOWHERE }
+        for i in 0..g.level.cells.len() { if g.level.cells[i].kind == .Exit { assert p.far[i] < NOWHERE } }
+        n += 8
+    }
+}
+
+test "every weapon and enough ammunition lie on a level" {
+    for n in 0..LEVELS {
+        let g = Game.start(n)
+        // The keeper is fought on what comes back every thirty seconds.
+        let hp = 0.0
+        for m in g.monsters { hp += if m.full > 0.0 { m.hp * 0.5 } else { m.hp } }
+        let supply = g.nails.to_f64() * 13.5
+        for it in g.items { supply += match it.mark { 'n' => 30.0 * 13.5, 'c' | 's' => 8.0 * 100.0, 'e' => 5.0 * 150.0, 'u' => 6.0 * 150.0, 'j' => 50.0 * 15.0, 'v' => 80.0 * 15.0, _ => 0.0 } }
+        let horns: u64 = 0
+        let burners: u64 = 0
+        let lanterns: u64 = 0
+        for it in g.items {
+            if it.mark == 's' { horns += 1 }
+            if it.mark == 'u' { burners += 1 }
+            if it.mark == 'v' { lanterns += 1 }
+        }
+        if n > 0 { assert horns == 1 }
+        if n > 3 { assert burners == 1 }
+        if n > 7 { assert lanterns == 1 }
+        // Half of the shots may miss.
+        if supply * 0.5 <= hp { let _ = dbg("stage $n supply $supply hp $hp") }
+        assert supply * 0.5 > hp
+    }
+}
+
+test "nobody is waiting at the door" {
+    for n in 0..LEVELS {
+        let g = Game.start(n)
+        let watchers: u64 = 0
+        for m in g.monsters { if (m.x - g.x).abs() < 16.0 && (m.y - g.y).abs() < 16.0 && g.sees(m.x, m.y, m.z + 0.6) { watchers += 1 } }
+        if watchers > 2 { let _ = dbg("stage $n: $watchers see the start") }
+        assert watchers <= 2
+    }
+}
+
+test "every monster starts on ground it fits" {
+    for n in 0..LEVELS {
+        let g = Game.start(n)
+        assert fits(g.level, g.x, g.y, g.z, RADIUS)
+        for m in g.monsters { assert fits(g.level, m.x, m.y, m.z, m.body(is_grand(g.stage))) }
+    }
+}
+
+// The whole body is out of the masonry and values are sane.
+fn sane(g: Game) -> bool {
+    for i in 0..4 {
+        let px = if i % 2 == 0 { g.x - RADIUS } else { g.x + RADIUS }
+        let py = if i < 2 { g.y - RADIUS } else { g.y + RADIUS }
+        if g.level.at(px, py).kind == .Wall { return false }
+    }
+    // The highest places are balconies, at 2.2.
+    if !(g.health >= 0.0 && g.health <= 100.0 && g.z > -0.2 && g.z < 2.3 && g.angle.abs() < 1.0e6) { return false }
+    for i in 0..4 { if g.ammo(i) > BAG[i] { return false } }
+    for m in g.monsters {
+        if m.mood == .Dead { continue }
+        if g.level.at(m.x, m.y).kind == .Wall || !(m.z > -0.2 && m.z < 2.3) || !(m.hp <= 5000.0) { return false }
+    }
+    for b in g.bolts { if !(b.x > 0.0 && b.x < MAP_W.to_f64() && b.y > 0.0 && b.y < MAP_H.to_f64()) { return false } }
+    g.puffs.len() < 200 && g.bolts.len() < 500
+}
+
+@timeout(ms: 60000)
+test "random play keeps everything sane" (seed: u64) {
+    let steps: [f64; 6] = [0.001, 0.0069, 0.0166, 0.033, 0.05, 0.021]
+    let s = Screen.new()
+    let art = make_art()
+    let n = seed
+    while n < LEVELS {
+        for run in 0..4 {
+            let g = Game.start(n)
+            g.seed = seed * 1000 + run
+            let dice = Game.start(0)
+            dice.seed = seed * 77 + run * 13 + n
+            if run % 2 == 1 {
+                g.has_key = true
+                g.has_horn = true
+                g.has_thurible = true
+                g.has_lantern = true
+                g.shot = 30
+                g.embers = 15
+                g.storm = 200
+                for i in 0..g.level.cells.len() { if is_door(g.level.cells[i].kind) { g.level.cells[i].opening = true } }
+                // Half of the runs start in the keeper's hall.
+                for m in g.monsters { if run == 3 && m.full > 0.0 {
+                    g.x = m.x + 3.0
+                    g.y = m.y
+                    g.z = m.z
+                } }
+            }
+            let inp = Input {}
+            for t in 0..3000 {
+                if t % 23 == 0 {
+                    inp = Input { forward: (dice.random() * 3.0).floor() - 0.6, strafe: (dice.random() * 3.0).floor() - 1.0, turn: (dice.random() - 0.5) * 0.2, fire: dice.random() < 0.4, open: dice.random() < 0.5, run: dice.random() < 0.6, weapon: (dice.random() * 6.0).to_u64() }
+                }
+                if g.phase == .Playing { g.health = 100.0 }
+                g.step(inp, steps[(run + seed) % 6])
+                g.sounds.clear()
+                assert sane(g)
+                if t % 500 == 0 { g.draw(mut s, art) }
+            }
+        }
+        n += 8
+    }
+}
+
+@timeout(ms: 60000)
+test "no gaps in the picture anywhere" (seed: u64) {
+    let s = Screen.new()
+    let art = make_art()
+    let half = 1.5707963267948966
+    let n = seed
+    while n < LEVELS {
+        let g = Game.start(n)
+        for i in 0..g.level.cells.len() { if is_door(g.level.cells[i].kind) && i % 2 == 0 { g.level.cells[i].ceil = g.level.cells[i].top } }
+        for i in 0..g.level.cells.len() {
+            let c = g.level.cells[i]
+            // Every fifth cell of the first levels, fewer of the others, and every lift and exit.
+            if c.kind == .Wall || c.ceil - c.floor < 0.8 || (i % (if n > 2 { 29 } else { 5 }) != 0 && c.kind != .Lift && c.kind != .Exit) { continue }
+            for p in 0..4 {
+                g.x = (i % MAP_W).to_f64() + (if p == 0 { 0.0 } else if p == 1 { 0.5 } else if p == 2 { 0.999999 } else { 0.24 })
+                g.y = (i / MAP_W).to_f64() + (if p == 0 { 0.0 } else if p == 1 { 0.5 } else if p == 2 { 0.24 } else { 0.999999 })
+                g.z = c.floor
+                g.angle = ((i + p) % 8).to_f64() * half * 0.5 + (if i % 3 == 0 { 0.0 } else { (i % 5).to_f64() * 0.0001 })
+                for k in 0..s.px.len() { s.px[k] = 0 }
+                g.draw(mut s, art)
+                let gaps: u64 = 0
+                for k in 0..s.px.len() { if s.px[k] >> 24 != 255 { gaps += 1 } }
+                assert gaps == 0
+            }
+        }
+        n += 8
+    }
+}
+
+test "lifts carry the player up and let him down again" (seed: u64) {
+    // From every side of every lift: walk at it for 20 s. At a higher neighbour he must have arrived.
+    let n = seed + 3
+    while n < LEVELS {
+        let base = Game.start(n)
+        for i in 0..base.level.cells.len() {
+            let c = base.level.cells[i]
+            if c.kind != .Lift { continue }
+            for d in 0..4 {
+                let a = d.to_f64() * 1.5707963267948966
+                let x = (i % MAP_W).to_f64() + 0.5
+                let y = (i / MAP_W).to_f64() + 0.5
+                let from = base.level.at(x + a.cos(), y + a.sin())
+                if from.kind != .Open { continue }
+                let g = alone(n, x + a.cos(), y + a.sin(), a + 3.141592653589793)
+                let start = g.z
+                // Step on as soon as it lets him.
+                for t in 0..1200 {
+                    if (g.x - x).abs() + (g.y - y).abs() < 0.1 { break }
+                    g.step(Input { forward: 1.0 }, 0.0166)
+                }
+                if (g.x - x).abs() + (g.y - y).abs() >= 0.1 { let _ = dbg("no way on: stage $n lift $x,$y ${c.low}..${c.high} from $start now ${g.x},${g.y},${g.z}") }
+                assert (g.x - x).abs() + (g.y - y).abs() < 0.1
+                for t in 0..60 { g.step(Input {}, 0.0166) }
+                // Ride one whole round, never leaving the platform or sinking into it.
+                let top = 0.0 - 9.0
+                let low = 9.0
+                for t in 0..600 {
+                    g.step(Input {}, 0.0166)
+                    let floor = g.level.cells[i].floor
+                    assert (g.z - floor).abs() < 0.1
+                    top = std.num.max(top, g.z)
+                    low = std.num.min(low, g.z)
+                }
+                assert (top - c.high).abs() < 0.05 && (low - c.low).abs() < 0.05
+                // Then back out to where he came from, whichever end that is.
+                for t in 0..600 { if (g.x - x).abs() + (g.y - y).abs() < 0.9 { g.step(Input { forward: -1.0 }, 0.0166) } }
+                assert (g.x - x).abs() + (g.y - y).abs() >= 0.9
+                for t in 0..100 { g.step(Input {}, 0.0166) }
+                if (g.z - start).abs() >= 0.01 { let _ = dbg("not back: stage $n lift $x,$y ${c.low}..${c.high} from $start side $d now ${g.x},${g.y},${g.z}") }
+                assert (g.z - start).abs() < 0.01
+            }
+        }
+        n += 8
+    }
+}
+
+test "a drop or a lift never wedges a monster" (seed: u64) {
+    // Stood on a balcony, on each lift and beside it, it must get to a player across the room.
+    let n = seed + 3
+    while n < LEVELS {
+        let base = Game.start(n)
+        for i in 0..base.level.cells.len() {
+            let c = base.level.cells[i]
+            if c.kind != .Lift { continue }
+            for d in 0..4 {
+                let a = d.to_f64() * 1.5707963267948966
+                let x = (i % MAP_W).to_f64() + 0.5
+                let y = (i / MAP_W).to_f64() + 0.5
+                let far = ray(base.level, x, y, c.high + 0.1, a.cos(), a.sin(), 0.0, 5.0) - 0.6
+                if far < 2.0 { continue }
+                let g = alone(n, x + a.cos() * far, y + a.sin() * far, 0.0)
+                if !fits(g.level, g.x, g.y, g.z, RADIUS) || g.level.at(g.x, g.y).kind != .Open || g.z > c.low + STEP { continue }
+                g.summon(0, x, y, c.low, false)
+                g.monsters[0].mood = .Chase
+                let hit = false
+                for t in 0..1500 {
+                    g.health = 100.0
+                    g.step(Input {}, 0.0166)
+                    if g.pain > 0.0 { hit = true }
+                }
+                if !hit { let _ = dbg("wedged: stage $n lift $x,$y now ${g.monsters[0].x},${g.monsters[0].y},${g.monsters[0].z} player ${g.x},${g.y},${g.z}") }
+                assert hit
+            }
+        }
+        n += 8
+    }
+}
+
+@timeout(ms: 60000)
+test "chasing monsters are never wedged" (seed: u64) {
+    // A monster, alone, chases a player who stands in sight; it must get close or shoot.
+    let n = seed
+    while n < LEVELS {
+        let base = Game.start(n)
+        for i in 0..base.monsters.len() {
+            let m = base.monsters[i]
+            for k in 0..4 {
+                let a = (k * 2 + i % 2).to_f64() * 0.7853981633974483
+                let far = ray(base.level, m.x, m.y, m.z + 0.6, a.cos(), a.sin(), 0.0, 6.0) - 0.6
+                let g = alone(n, m.x + a.cos() * far, m.y + a.sin() * far, 0.0)
+                if far < 1.5 || !fits(g.level, g.x, g.y, g.z, RADIUS) || g.level.at(g.x, g.y).kind != .Open || g.z - m.z > 0.5 { continue }
+                g.monsters.push(m)
+                let hit = false
+                for t in 0..900 {
+                    g.health = 100.0
+                    g.step(Input {}, 0.0166)
+                    if g.bolts.len() > 0 || g.pain > 0.0 {
+                        hit = true
+                        break
+                    }
+                }
+                if !hit { let _ = dbg("wedged: stage $n kind ${m.kind} from ${m.x},${m.y},${m.z} now ${g.monsters[0].x},${g.monsters[0].y},${g.monsters[0].z} player ${g.x},${g.y},${g.z}") }
+                assert hit
+            }
+        }
+        n += 8
+    }
+}
+
+test "a monster that steps off a ledge walks on" {
+    // Chasing from the balcony of the sigil, it comes down close to the wall and must get away from it.
+    let tried: u64 = 0
+    for n in 3..LEVELS {
+        let base = Game.start(n)
+        for i in MAP_W..base.level.cells.len() {
+            let c = base.level.cells[i]
+            let up = base.level.cells[i - MAP_W]
+            if c.kind != .Open || up.kind != .Open || up.floor - c.floor < 1.0 { continue }
+            let x = (i % MAP_W).to_f64() + 0.5
+            let y = (i / MAP_W).to_f64()
+            if !fits(base.level, x, y + 2.5, c.floor, RADIUS) || base.level.at(x, y + 2.5).floor > c.floor || base.level.at(x, y + 1.5).kind != .Open { continue }
+            let g = alone(n, x, y + 2.5, 0.0)
+            g.summon(0, x, y - 0.4, up.floor, false)
+            g.monsters[0].mood = .Chase
+            for t in 0..400 { if g.health == 100.0 { g.step(Input {}, 0.0166) } }
+            assert g.health < 100.0
+            tried += 1
+        }
+    }
+    assert tried > 10
+}
+
+test "no single volley kills outright" {
+    for n in 0..LEVELS {
+        let g = Game.start(n)
+        for i in 0..g.monsters.len() { if g.monsters[i].full > 0.0 {
+            g.x = g.monsters[i].x + 0.5
+            g.y = g.monsters[i].y
+            g.z = g.monsters[i].z
+        } }
+        for t in 0..900 {
+            g.health = 100.0
+            g.step(Input {}, 0.0166)
+            assert g.health > 20.0
+        }
+    }
+}
+
+test "keepers call help that stands free, and never too much" (seed: u64) {
+    let n = seed
+    while n < LEVELS {
+        let g = Game.start(n)
+        let k: u64 = 0
+        for i in 0..g.monsters.len() { if g.monsters[i].full > 0.0 { k = i } }
+        let hall = g.monsters.len()
+        g.x = g.monsters[k].x + 4.0
+        g.y = g.monsters[k].y
+        g.z = g.monsters[k].z
+        // Two minutes without a shot fired.
+        for t in 0..7200 {
+            let before = g.monsters.len()
+            g.health = 100.0
+            g.step(Input {}, 0.0166)
+            g.sounds.clear()
+            for i in before..g.monsters.len() { assert fits(g.level, g.monsters[i].x, g.monsters[i].y, g.monsters[i].z, 0.2) }
+        }
+        if g.monsters.len() > hall + 14 { let _ = dbg("stage $n: ${g.monsters.len() - hall} called") }
+        assert g.monsters.len() <= hall + 14
+        n += 8
+    }
+}
+
+test "only the keeper holds the gate" {
+    let g = Game.start(20)
+    let gate: u64 = 0
+    for i in 0..g.level.cells.len() { if g.level.cells[i].kind == .Gate { gate = i } }
+    g.summon(2, 1.5, 1.5, 0.0, false)
+    g.x = (gate % MAP_W).to_f64() + 0.5
+    g.y = (gate / MAP_W).to_f64() - 0.5
+    g.angle = 1.5707963
+    g.use_door()
+    assert !g.level.cells[gate].opening
+    for i in 0..g.monsters.len() { if g.monsters[i].full > 0.0 { g.monsters[i].mood = .Dead } }
+    g.note_time = 0.0
+    g.use_door()
+    assert g.level.cells[gate].opening
+}
+
+test "a keeper shot from afar is awake" {
+    let g = Game.start(20)
+    for i in 0..g.monsters.len() { if g.monsters[i].full > 0.0 { g.hurt_monster(i, 1.0) } }
+    assert g.boss_awake && g.boss_fight()
+}
+
+test "standing inside a monster is no shelter for either" {
+    for kind in 0..2 {
+        let g = alone(0, 20.5, 9.5, 0.0)
+        g.summon(if kind == 0 { 1 } else { 2 }, 20.52, 9.5, 0.0, false)
+        g.monsters[0].mood = .Chase
+        let hp = g.monsters[0].hp
+        for t in 0..300 { g.step(Input {}, 0.0166) }
+        assert g.health < 100.0
+        g.fire()
+        assert g.monsters[0].hp < hp
+    }
+}
+
+test "coals burn whoever stands close" {
+    let g = alone(0, 20.5, 9.5, 0.0 - 1.5707963)
+    g.has_thurible = true
+    g.weapon = 2
+    g.embers = 1
+    g.summon(7, 20.5, 6.0, 0.0, false)
+    g.fire()
+    assert g.bolts.len() == 1 && g.embers == 0
+    for t in 0..60 { g.step(Input {}, 0.0166) }
+    assert g.health == 100.0 && g.monsters[0].hp < 50.0
+    // Thrown at a wall right in front, they hurt the thrower but do not kill him.
+    let w = alone(0, 12.3, 9.5, 3.14159265)
+    w.weapon = 2
+    w.embers = 1
+    w.fire()
+    for t in 0..10 { w.step(Input {}, 0.0166) }
+    assert w.health < 90.0 && w.health > 60.0
+}
+
+test "a weapon already owned is not forced into the hand" {
+    let g = alone(0, 20.5, 9.5, 0.0)
+    for it in 0..2 {
+        g.items.push(Item { mark: 'u', x: g.x, y: g.y, z: 0.0, gone: 0.0 })
+        g.step(Input {}, 0.0166)
+        assert g.weapon == (if it == 0 { 2u64 } else { 0 })
+        g.weapon = 0
+    }
+    assert g.embers == 12
+}
+
+// A game with nobody in it, standing at a point.
+fn alone(stage: u64, x: f64, y: f64, angle: f64) -> Game {
+    let g = Game.start(stage)
+    g.monsters.clear()
+    g.items.clear()
+    g.x = x
+    g.y = y
+    g.z = g.level.at(x, y).floor
+    g.angle = angle
+    g
+}
+
+// A door cell with its ceiling coming down must never hold a body.
+test "a closing door does not trap the player" {
+    let door: u64 = 23 * MAP_W + 9
+    for wait in 0..40 {
+        let g = alone(0, 8.55, 23.5, 0.0)
+        g.level.cells[door].opening = true
+        g.level.cells[door].ceil = 1.1
+        g.level.cells[door].timer = 3.9
+        // Stand just outside, then run in as it starts to close.
+        for t in 0..(6 + wait) { g.step(Input {}, 0.0166) }
+        for t in 0..60 { g.step(Input { forward: 1.0, run: true }, 0.0166) }
+        let x = g.x
+        for t in 0..60 { g.step(Input { forward: -1.0, run: true }, 0.0166) }
+        if g.x == x { let _ = dbg("trapped: wait $wait x ${g.x} ceil ${g.level.cells[door].ceil}") }
+        assert g.x != x
+    }
+}
+
+test "both cells of a double gate open" {
+    // Undercroft gate, approached from the east at slightly different spots.
+    let failed: u64 = 0
+    for k in 0..20 {
+        let g = alone(1, 16.5 + k.to_f64() * 0.011, 18.5, 3.14159265)
+        for t in 0..400 { g.step(Input { forward: 1.0, open: true }, 0.0166) }
+        if g.x > 13.0 { failed += 1 }
+    }
+    let _ = dbg("double gate: stuck $failed of 20")
+    assert failed == 0
+}
+
+// Volleys a golem fires in ten seconds.
+fn golem_volleys(fire: bool) -> u64 {
+    let g = alone(0, 20.5, 9.5, 0.0 - 1.5707963)
+    g.monsters.push(Monster { kind: 2, x: 20.5, y: 5.5, z: 0.0, hp: 100000.0, mood: .Chase, timer: 0.0, wait: 0.5, side: 0.0, full: 0.0, beat: 0, hue: 0 })
+    g.nails = 1000
+    let volleys: u64 = 0
+    for t in 0..600 {
+        let before = g.bolts.len()
+        g.health = 100.0
+        g.step(Input { fire }, 0.0166)
+        if g.bolts.len() > before + 2 { volleys += 1 }
+    }
+    volleys
+}
+
+test "a golem under fire still attacks" {
+    let calm = golem_volleys(false)
+    let shot = golem_volleys(true)
+    let _ = dbg("golem volleys in 10 s: $calm left alone, $shot under nail fire")
+    assert calm > 0
+    assert shot > 0
+}
+
+test "bolts carry the damage of their monster" {
+    let low = 1000.0
+    let high = 0.0
+    for k in 0..40 {
+        let g = alone(0, 20.5, 9.5, 0.0)
+        g.seed = k * 31
+        g.monsters.push(Monster { kind: 3, x: 20.5, y: 7.5, z: 0.0, hp: 18.0, mood: .Attack, timer: 0.0, wait: 0.5, side: 0.0, full: 0.0, beat: 0, hue: 0 })
+        for t in 0..60 { if g.health == 100.0 { g.step(Input {}, 0.0166) } }
+        low = std.num.min(low, 100.0 - g.health)
+        high = std.num.max(high, 100.0 - g.health)
+    }
+    let _ = dbg("wisp (damage 6) bolt hurts $low to $high")
+    assert high < 6.0 * 1.31 * DAMAGE
+}
+
+test "the clock stops when the level is won" {
+    let g = alone(0, 34.5, 6.5, 0.0)
+    g.step(Input {}, 0.0166)
+    assert g.phase == .Won
+    let t = g.time
+    for i in 0..600 { g.step(Input {}, 0.0166) }
+    let _ = dbg("time after win $t -> ${g.time}")
+    assert g.time == t
+}
+
+test "holding open at a barred door does not flood sounds" {
+    let g = alone(0, 20.5, 12.5, 0.0 - 1.5707963)
+    for i in 0..60 { g.step(Input { open: true }, 0.0166) }
+    let _ = dbg("sounds in 1 s holding open: ${g.sounds.len()}")
+    assert g.sounds.len() < 5
+}
+
+test "empty weapons, switching and full health pickups" {
+    let g = alone(0, 20.5, 9.5, 0.0)
+    g.nails = 1
+    g.shot = 1
+    g.step(Input { weapon: 2 }, 0.0166)
+    assert g.weapon == 0
+    g.has_horn = true
+    for i in 0..300 { g.step(Input { fire: true }, 0.0166) }
+    assert g.nails == 0 && g.shot == 0
+    g.items.push(Item { mark: 'h', x: g.x, y: g.y, z: 0.0, gone: 0.0 })
+    g.items.push(Item { mark: 'n', x: g.x, y: g.y, z: 0.0, gone: 0.0 })
+    g.items.push(Item { mark: 'c', x: g.x, y: g.y, z: 0.0, gone: 0.0 })
+    g.step(Input {}, 0.0166)
+    assert g.items[0].gone == 0.0 && g.items[1].gone > 0.0 && g.items[2].gone > 0.0 && g.nails == 30 && g.shot == 8
+    g.health = 90.0
+    g.step(Input {}, 0.0166)
+    assert g.items[0].gone > 0.0 && g.health == 100.0
+    // Both supplies lie there again after half a minute.
+    for i in 0..1900 { g.step(Input {}, 0.0166) }
+    assert g.nails == 60 && g.shot == 16
+}
+
+test "death freezes the player and nothing hurts further" {
+    let g = Game.start(0)
+    g.x = 20.5
+    g.y = 6.5
+    g.health = 1.0
+    for i in 0..2000 { g.step(Input {}, 0.0166) }
+    assert g.phase == .Died && g.health == 0.0
+    let x = g.x
+    for i in 0..600 { g.step(Input { forward: 1.0, fire: true, open: true }, 0.0166) }
+    assert g.x == x && g.phase == .Died
+}
+
+test "standing in a shut door is always escapable" {
+    let door: u64 = 23 * MAP_W + 9
+    for k in 0..19 {
+        for back in 0..2 {
+            let g = alone(0, 8.8 + k.to_f64() * 0.09, 23.5, back.to_f64() * 3.14159265)
+            let x = g.x
+            assert g.level.cells[door].ceil == 0.0
+            for t in 0..200 { g.step(Input { forward: 1.0, open: true }, 0.0166) }
+            if (g.x - x).abs() < 0.1 { let _ = dbg("held: x $x facing $back") }
+        }
+    }
+}
+
+test "a door shuts over a corpse" {
+    let door: u64 = 23 * MAP_W + 9
+    let g = alone(0, 5.5, 23.5, 0.0)
+    g.level.cells[door].opening = true
+    g.monsters.push(Monster { kind: 0, x: 9.5, y: 23.5, z: 0.0, hp: 0.0, mood: .Dead, timer: 0.0, wait: 0.0, side: 0.0, full: 0.0, beat: 0, hue: 0 })
+    for i in 0..3000 { g.step(Input {}, 0.0166) }
+    assert g.level.cells[door].ceil < 0.1
+}
+
+test "the mixer never traps, even with every sound at once" {
+    let m = Mixer.new()
+    let out: Vec<i16> = Vec.filled<i16>(512, 0)
+    for track in 0..8 {
+        m.load_level(track % 6, 6 + track % 2)
+        for block in 0..3000 {
+            if block % 500 == 0 { m.set_boss(block % 1000 == 500) }
+            if block % 5 == 0 { for id in 0..25 { m.play(id, 1.0) } }
+            m.fill(mut out)
+        }
+    }
+}

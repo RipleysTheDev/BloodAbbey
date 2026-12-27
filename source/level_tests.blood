@@ -1,0 +1,84 @@
+namespace bloodabbey
+
+// Everything a walker can reach. Lifts count as steps between their two ends.
+fn reachable(l: Level, sealed: bool, gate: bool) -> Vec<bool> {
+    let seen: Vec<bool> = Vec.filled<bool>(MAP_W * MAP_H, false)
+    let todo: Vec<u64> = []
+    for s in l.spawns { if s.mark == 'P' { todo.push(s.y.to_u64() * MAP_W + s.x.to_u64()) } }
+    seen[todo[0]] = true
+    let i: u64 = 0
+    while i < todo.len() {
+        let at = todo[i]
+        i += 1
+        let c = l.cells[at]
+        for step in 0..4 {
+            let n = match step { 0 => at + 1, 1 => at - 1, 2 => at + MAP_W, _ => at - MAP_W }
+            let o = l.cells[n]
+            if seen[n] || o.kind == .Wall || (o.kind == .Locked && !sealed) || (o.kind == .Gate && !gate) { continue }
+            let from = if c.kind == .Lift { c.high } else { c.floor }
+            let to = if o.kind == .Lift { o.low } else { o.floor }
+            if to - from > 0.27 { continue }
+            seen[n] = true
+            todo.push(n)
+        }
+    }
+    seen
+}
+
+test "every level can be finished on foot, in the right order" {
+    for n in 0..LEVELS {
+        let l = Level.load(n)
+        let early = reachable(l, false, true)
+        let late = reachable(l, true, true)
+        let keys: u64 = 0
+        let bosses: u64 = 0
+        let exits: u64 = 0
+        for s in l.spawns {
+            let at = s.y.to_u64() * MAP_W + s.x.to_u64()
+            assert late[at]
+            if s.mark == 'k' {
+                assert early[at]
+                keys += 1
+            }
+            if s.mark == 'a' || (s.mark == 'g' && n < 2) {
+                assert !early[at]
+                bosses += 1
+            }
+        }
+        for i in 0..l.cells.len() { if l.cells[i].kind == .Exit {
+            assert late[i]
+            if l.cells[i].high < 8.0 { assert !early[i] }
+            exits += 1
+        } }
+        assert keys == 1
+        assert bosses == 1
+        assert exits == (if n == SECRET_FROM { 2u64 } else { 1 })
+    }
+}
+
+test "every generated level has stairs or a lift" {
+    for n in 3..LEVELS {
+        let lifts: u64 = 0
+        for c in generate(n).cells { if c.kind == .Lift { lifts += 1 } }
+        assert lifts > 0
+    }
+}
+
+test "every level has three hidden rooms, open before the sigil is found, and all special weapons appear" {
+    let gifts: [u64; 3] = [0, 0, 0]
+    for n in 0..LEVELS {
+        let l = Level.load(n)
+        let early = reachable(l, false, false)
+        let cells: u64 = 0
+        for i in 0..l.cells.len() { if l.cells[i].high == 7.0 {
+            assert early[i]
+            cells += 1
+        } }
+        assert cells == 12
+        for s in l.spawns { if s.mark >= 'x' && s.mark <= 'z' {
+            assert l.at(s.x, s.y).high == 7.0
+            gifts[(s.mark - 'x').to_u64()] += 1
+        } }
+    }
+    for n in gifts { assert n >= 5 }
+}

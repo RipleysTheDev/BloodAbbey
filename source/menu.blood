@@ -1,0 +1,379 @@
+namespace bloodabbey
+
+const TITLE: str = "BLOODABBEY"
+const MENU_BONE: u32 = 0xFFE8DCC0
+const MENU_AMBER: u32 = 0xFFE8A040
+const MENU_DIM: u32 = 0xFF9A7F78
+
+// Where each value lives in the saved settings.
+pub const MOUSE: u64 = 1
+pub const MUSIC: u64 = 2
+pub const EFFECTS: u64 = 3
+pub const BRIGHT: u64 = 4
+pub const ALWAYS_RUN: u64 = 5
+pub const FULLSCREEN: u64 = 6
+const KEYS: u64 = 7
+pub const SETTINGS_SIZE: u64 = 39
+const ACTIONS: u64 = 16
+
+/// Version, six values, then a main and a spare key for every action.
+@repr(C) @derive(Copy)
+pub struct Settings { data: [u8; 39] }
+
+pub fn Settings.new() -> Settings {
+    Settings { data: [1, 10, 7, 8, 5, 0, 0,
+        'W', 38, 'S', 40, 'A', 0, 'D', 0, 37, 0, 39, 0, 1, 17, 'E', 32, 16, 0, '1', 0, '2', 0, '3', 0, '4', 0, '5', 0, '6', 0, '7', 0] }
+}
+
+fn most(value: u64) -> u8 { match value { MOUSE => 20, ALWAYS_RUN | FULLSCREEN => 1, _ => 10 } }
+
+/// Whether saved settings can be trusted.
+pub fn Settings.valid(s: Settings) -> bool {
+    for i in 1..KEYS { if s.data[i] > most(i) { return false } }
+    s.data[0] == 1 && s.data[MOUSE] > 0
+}
+
+pub fn Settings.key(s: Settings, action: u64, spare: u64) -> u8 { s.data[KEYS + action * 2 + spare] }
+
+/// Gives a key to an action and takes it away from any other.
+pub fn Settings.bind(mut s: Settings, action: u64, spare: u64, key: u8) {
+    for i in KEYS..SETTINGS_SIZE { if s.data[i] == key { s.data[i] = 0 } }
+    s.data[KEYS + action * 2 + spare] = key
+}
+
+fn key_name(k: u8) -> str {
+    if (k >= '0' && k <= '9') || (k >= 'A' && k <= 'Z') {
+        let from = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        let at = if k <= '9' { (k - '0').to_u64() } else { (k - 'A').to_u64() + 10 }
+        return "${from[at..at + 1]}"
+    }
+    if k >= 96 && k <= 105 { return "PAD ${k - 96}" }
+    if k >= 112 && k <= 123 { return "F${k - 111}" }
+    match k {
+        0 => "-", 1 => "LEFT CLICK", 2 => "RIGHT CLICK", 4 => "MID CLICK", 5 => "MOUSE 4", 6 => "MOUSE 5",
+        8 => "BACKSPACE", 9 => "TAB", 13 => "ENTER", 16 => "SHIFT", 17 => "CTRL", 18 => "ALT", 20 => "CAPS LOCK", 32 => "SPACE",
+        33 => "PAGE UP", 34 => "PAGE DOWN", 35 => "END", 36 => "HOME", 37 => "LEFT", 38 => "UP", 39 => "RIGHT", 40 => "DOWN",
+        45 => "INSERT", 46 => "DELETE", 106 => "PAD *", 107 => "PAD +", 109 => "PAD -", 110 => "PAD .", 111 => "PAD /",
+        186 => ";", 187 => "=", 188 => ",", 189 => "-", 190 => ".", 191 => "/", 219 => "(", 221 => ")", 222 => "'",
+        _ => "KEY $k"
+    }
+}
+
+@derive(Copy, Eq)
+pub enum Page { Home, Settings, Controls }
+
+@derive(Copy, Eq)
+pub enum MenuAct { Nothing, Moved, Play, Continue, Restart, Quit, Save }
+
+/// What was pressed this frame. The pointer is in picture coordinates.
+@derive(Copy)
+pub struct Press { up: bool = false, down: bool = false, left: bool = false, right: bool = false, enter: bool = false, back: bool = false, click: bool = false, held: bool = false, moved: bool = false, x: i64 = 0, y: i64 = 0, key: u8 = 0 }
+
+// `saved` is the level a saved game goes on from, or 0.
+pub struct Menu { open: bool, started: bool, saved: u64, page: Page, row: u64, spare: u64, waiting: bool, time: f64 }
+
+pub fn Menu.new() -> Menu { Menu { open: true, started: false, saved: 0, page: .Home, row: 0, spare: 0, waiting: false, time: 0.0 } }
+
+/// Opens the pause menu.
+pub fn Menu.pause(mut m: Menu) {
+    m.open = true
+    m.started = true
+    m.page = .Home
+    m.row = 0
+}
+
+fn Menu.rows(m: Menu) -> u64 { match m.page { .Home => 5 - m.skipped(), .Settings => 8, .Controls => ACTIONS + 2 } }
+
+fn Menu.row_y(m: Menu, row: u64) -> i64 {
+    match m.page { .Home => 146 + row.to_i64() * 24, .Settings => 74 + row.to_i64() * 24, .Controls => 50 + row.to_i64() * 13 }
+}
+
+// Home always has five entries, but without a game to go on with the first is left out.
+fn Menu.skipped(m: Menu) -> u64 { if m.started || m.saved > 0 { 0 } else { 1 } }
+
+pub fn Menu.step(mut m: Menu, mut s: Settings, p: Press) -> MenuAct {
+    if m.waiting {
+        if p.back { m.waiting = false } else if p.key != 0 {
+            s.bind(m.row, m.spare, p.key)
+            m.waiting = false
+            return .Save
+        }
+        return .Nothing
+    }
+    let rows = m.rows()
+    let was = m.row
+    let over = false
+    if p.moved || p.click || p.held {
+        let tall: i64 = if m.page == .Controls { 13 } else { 24 }
+        let y = p.y - m.row_y(0) + 5
+        if y >= 0 && y / tall < rows.to_i64() && p.x > (if m.page == .Home { 20 } else { 80 }) && p.x < 400 {
+            over = true
+            // Dragging a slider keeps hold of it.
+            if p.moved && !p.held || p.click { m.row = (y / tall).to_u64() }
+            if m.page == .Controls { m.spare = if p.x >= 320 { 1 } else { 0 } }
+        }
+    }
+    if p.down { m.row = (m.row + 1) % rows }
+    if p.up { m.row = (m.row + rows - 1) % rows }
+    let go = p.enter || (p.click && over)
+    let act: MenuAct = if m.row != was { .Moved } else { .Nothing }
+    if p.back || (go && m.page != .Home && m.row + 1 == rows) {
+        if m.page == .Home { return if m.started { m.play() } else { .Nothing } }
+        m.row = (if m.page == .Settings { 2u64 } else { 3 }) - m.skipped()
+        m.page = .Home
+        return .Save
+    }
+    match m.page {
+        .Home => {
+            if !go { return act }
+            match m.row + m.skipped() {
+                0 => {
+                    m.open = false
+                    return if m.started { .Play } else { .Continue }
+                }
+                1 => {
+                    m.open = false
+                    return if m.started { .Restart } else { .Play }
+                }
+                2 => { m.page = .Settings }
+                3 => { m.page = .Controls }
+                _ => { return .Quit }
+            }
+            m.row = 0
+            return .Moved
+        }
+        .Settings => {
+            let fresh = Settings.new()
+            if m.row == 6 {
+                if !go { return act }
+                for i in 1..KEYS { s.data[i] = fresh.data[i] }
+                return .Save
+            }
+            if m.row > 6 { return act }
+            let at = m.row + 1
+            let low: u8 = if at == MOUSE { 1 } else { 0 }
+            let v = s.data[at]
+            if at >= ALWAYS_RUN {
+                if go || p.left || p.right { v = 1 - v }
+            } else if p.left && v > low { v -= 1 } else if p.right && v < most(at) { v += 1 } else if p.held && p.x >= 256 && p.x < 400 {
+                let k = std.num.clamp((p.x - 264).to_f64() / 120.0, 0.0, 1.0)
+                v = std.num.max(low, (k * most(at).to_f64() + 0.5).to_u8())
+            }
+            if v != s.data[at] {
+                s.data[at] = v
+                return .Moved
+            }
+        }
+        .Controls => {
+            if p.left { m.spare = 0 }
+            if p.right { m.spare = 1 }
+            if !go { return act }
+            if m.row == ACTIONS {
+                let fresh = Settings.new()
+                for i in KEYS..SETTINGS_SIZE { s.data[i] = fresh.data[i] }
+                return .Save
+            }
+            m.waiting = true
+            return .Moved
+        }
+    }
+    act
+}
+
+fn Menu.play(mut m: Menu) -> MenuAct {
+    m.open = false
+    .Play
+}
+
+/// The title picture: a keeper looming in the dark of the abbey, a new one every few seconds.
+pub fn Menu.backdrop(m: Menu, mut s: Screen, art: Art, level: Level) {
+    let cam = Camera { x: 4.5, y: 24.5, z: 0.7, angle: (m.time * 0.3).sin() * 0.12, time: m.time, flash: 0.0 }
+    draw_world(mut s, level, art, cam)
+    let turn = (m.time / 6.0).to_u64()
+    let step = if m.time - turn.to_f64() * 6.0 > 5.0 { 2 } else { (m.time * 3.0).to_u64() % 2 }
+    draw_billboard(mut s, art, cam, squeeze(level, cam, Billboard { x: 6.5, y: 25.35, z: -0.08, size: 1.75, tex: 8 + (10 + turn % 6) * 5 + step, hue: (turn / 6 % 6).to_u32(), glow: true }))
+}
+
+pub fn Menu.draw(m: Menu, set: Settings, mut s: Screen) {
+    if m.page != .Home { tint(mut s, 0xFF240408, 190) } else {
+        // Darkness closes in from the top and the left, where the words are.
+        if m.started { tint(mut s, 0xFF240408, 90) }
+        for y in 0..VIEW_H {
+            let above: u64 = if y < 100 { 60 + y * 2 } else { 256 }
+            for x in 0..VIEW_W { s.px[y * VIEW_W + x] = lamp_scale(s.px[y * VIEW_W + x], std.num.min(above, 34 + x * 9 / 10).to_u32()) }
+        }
+        // Embers drift up.
+        for i in 0u64..46 {
+            let rise = (m.time * (0.05 + (i * 7 % 9).to_f64() * 0.012) + (i * 37 % 101).to_f64() / 101.0) % 1.0
+            let x = (i * 89 % 470).to_f64() + 4.0 + (m.time * 1.3 + i.to_f64()).sin() * 4.0
+            fill_rect(mut s, x.to_u64(), 298 - (rise * 290.0).to_u64(), 1 + i % 2, 1 + i % 2, if rise > 0.6 { 0xFF7A1C18 } else if i % 3 == 0 { 0xFFFFB040 } else { 0xFFE05028 })
+        }
+    }
+    if m.page == .Home {
+        for i in 0i64..5 { draw_text(mut s.px, VIEW_W, VIEW_H, 32 + i % 2 * 4, 20 + i / 2 * 4, TITLE, 0xFF0C0206, 7) }
+        draw_text(mut s.px, VIEW_W, VIEW_H, 33, 22, TITLE, 0xFFD02830, 7)
+        // The letters are lit from above and chipped.
+        for y in 22u64..71 {
+            for x in 0..VIEW_W {
+                let at = y * VIEW_W + x
+                if s.px[at] != 0xFFD02830 { continue }
+                let edge = s.px[at - VIEW_W] == 0xFF0C0206
+                let chip = ((x / 2 * 73) ^ (y / 2 * 151)) % 19 == 0
+                let k: u64 = if edge { 0 } else { (y - 22) + (if chip { 22 } else { 0 }) }
+                s.px[at] = if edge { 0xFFFF9868 } else { 0xFF000000 | ((236 - k * 5 / 2).to_u32() << 16) | ((58 - std.num.min(k, 48)).to_u32() << 8) | (50 - k * 4 / 9).to_u32() }
+            }
+        }
+        // Blood runs from the letters.
+        for i in 0..TITLE.len() * 3 {
+            let x = (VIEW_W - TITLE.len() * 42) / 2 + 8 + i * 14
+            let fall = (m.time * (0.11 + (i * 7 % 5).to_f64() * 0.03) + (i * 5 % 11).to_f64() * 0.09) % 1.0
+            fill_rect(mut s, x, 71, 2, (fall * (10 + i * 11 % 17).to_f64()).to_u64(), 0xFFA81C24)
+        }
+    } else { center(mut s, 24, if m.page == .Settings { "SETTINGS" } else { "CONTROLS" }, 0xFFD02830, 3) }
+    for i in 0..m.rows() {
+        let y = m.row_y(i)
+        let on = i == m.row
+        let ink = if on { MENU_AMBER } else { MENU_BONE }
+        if on && m.page == .Home {
+            // A nail points at the choice, and blood runs under it.
+            fill_rect(mut s, 22, y.to_u64() + 5, 16, 3, 0xFFC8C0B8)
+            fill_rect(mut s, 20, y.to_u64() + 2, 3, 9, 0xFF8A8488)
+            fill_rect(mut s, 38, y.to_u64() + 6, 3, 1, 0xFFFFFFFF)
+            fill_rect(mut s, 46, y.to_u64() + 17, 150, 2, 0xFFC02028)
+        } else if on { fill_rect(mut s, 80, (y - (if m.page == .Controls { 3 } else { 5 })).to_u64(), 320, if m.page == .Controls { 13 } else { 24 }, 0xFF4A1018) }
+        if m.page == .Home {
+            label(mut s, 46, y, match i + m.skipped() { 0 => if m.started { "RESUME" } else if m.saved == SECRET { "CONTINUE  HIDDEN LEVEL" } else { "CONTINUE  LEVEL ${m.saved + 1}" }, 1 => if m.started { "RESTART LEVEL" } else { "NEW GAME" }, 2 => "SETTINGS", 3 => "CONTROLS", _ => "QUIT" }, ink, 2)
+        } else if i + 1 == m.rows() { center(mut s, y, "BACK", ink, if m.page == .Settings { 2 } else { 1 }) } else if i + 2 == m.rows() { center(mut s, y, "RESET TO DEFAULTS", ink, if m.page == .Settings { 2 } else { 1 }) } else if m.page == .Settings {
+            label(mut s, 92, y, match i { 0 => "MOUSE SPEED", 1 => "MUSIC", 2 => "EFFECTS", 3 => "BRIGHTNESS", 4 => "ALWAYS RUN", _ => "FULL SCREEN" }, ink, 2)
+            let v = set.data[i + 1]
+            if i + 1 >= ALWAYS_RUN { label(mut s, 264, y, if v == 1 { "ON" } else { "OFF" }, ink, 2) } else {
+                let long = v.to_u64() * 120 / most(i + 1).to_u64()
+                fill_rect(mut s, 264, y.to_u64() + 4, 120, 6, 0xFF100408)
+                fill_rect(mut s, 264, y.to_u64() + 4, long, 6, 0xFFD02830)
+                fill_rect(mut s, 262 + long, y.to_u64(), 4, 14, ink)
+            }
+        } else {
+            label(mut s, 92, y, match i { 0 => "FORWARD", 1 => "BACK", 2 => "STEP LEFT", 3 => "STEP RIGHT", 4 => "TURN LEFT", 5 => "TURN RIGHT", 6 => "FIRE", 7 => "OPEN", 8 => "RUN", 9 => "NAIL GUN", 10 => "SCATTERHORN", 11 => "THURIBLE", 12 => "STORM LANTERN", 13 => "BONE HARROW", 14 => "ROSE LENS", _ => "DROWNED BELL" }, ink, 1)
+            for spare in 0..2 {
+                let here = on && m.spare == spare
+                let text = if here && m.waiting { "PRESS A KEY" } else { key_name(set.key(i, spare)) }
+                label(mut s, 226 + spare.to_i64() * 98, y, text, if here { 0xFFFFE070 } else if on { MENU_AMBER } else { MENU_DIM }, 1)
+            }
+        }
+    }
+    // The game's own numbers are down there while it is paused.
+    if m.started && m.page == .Home { return }
+    center(mut s, 286, if m.waiting { "ESC TO CANCEL" } else if m.page == .Controls { "PICK A KEY AND PRESS ENTER OR CLICK TO CHANGE IT" } else { "ARROWS AND ENTER, OR THE MOUSE" }, MENU_DIM, 1)
+}
+
+/// Brightens or darkens the finished picture. Five leaves it as it is.
+pub fn Screen.brighten(mut s: Screen, level: u8) {
+    if level == 5 { return }
+    let k = 128 + level.to_u32() * 26
+    for i in 0..s.px.len() {
+        let c = s.px[i]
+        let r = std.num.min(((c >> 16) & 255) * k >> 8, 255)
+        let g = std.num.min(((c >> 8) & 255) * k >> 8, 255)
+        let b = std.num.min((c & 255) * k >> 8, 255)
+        s.px[i] = 0xFF000000 | (r << 16) | (g << 8) | b
+    }
+}
+
+test "keys can be changed, swapped, cancelled and reset" {
+    let m = Menu.new()
+    let s = Settings.new()
+    assert s.valid()
+    m.page = .Controls
+    m.row = 6
+    assert m.step(mut s, Press { enter: true }) == .Moved
+    assert m.waiting
+    // Nothing else reacts while a key is awaited.
+    assert m.step(mut s, Press { down: true }) == .Nothing
+    assert m.row == 6
+    assert m.step(mut s, Press { key: 'E', enter: true }) == .Save
+    assert s.key(6, 0) == 'E'
+    // OPEN lost the key it shared, but keeps its spare.
+    assert s.key(7, 0) == 0
+    assert s.key(7, 1) == 32
+    m.step(mut s, Press { right: true })
+    m.step(mut s, Press { enter: true })
+    m.step(mut s, Press { back: true, key: 27 })
+    assert !m.waiting && m.page == .Controls && s.key(6, 1) == 17
+    m.row = ACTIONS
+    m.step(mut s, Press { enter: true })
+    for i in 0..SETTINGS_SIZE { assert s.data[i] == Settings.new().data[i] }
+    assert s.valid()
+}
+
+test "settings stay in range and every page leads back" {
+    let m = Menu.new()
+    let s = Settings.new()
+    m.step(mut s, Press { down: true })
+    m.step(mut s, Press { enter: true })
+    assert m.page == .Settings
+    for row in 0..6 {
+        m.row = row
+        for i in 0..30 { m.step(mut s, Press { left: true }) }
+        assert s.valid()
+        for i in 0..31 { m.step(mut s, Press { right: true }) }
+        assert s.valid()
+    }
+    assert s.data[MOUSE] == 20 && s.data[MUSIC] == 10
+    // Dragging sets a slider from the pointer.
+    m.row = 1
+    m.step(mut s, Press { held: true, x: 324, y: 103 })
+    assert s.data[MUSIC] == 5
+    assert m.step(mut s, Press { back: true }) == .Save
+    assert m.page == .Home && m.row == 1
+    assert m.step(mut s, Press { back: true }) == .Nothing
+    assert m.open
+    m.pause()
+    assert m.step(mut s, Press { back: true }) == .Play
+    assert !m.open
+    m.pause()
+    // A click on the last row quits.
+    assert m.step(mut s, Press { click: true, held: true, x: 240, y: m.row_y(4) }) == .Quit
+    s.data[MOUSE] = 0
+    assert !s.valid()
+}
+
+test "a saved game puts continue first" {
+    let m = Menu.new()
+    let s = Settings.new()
+    assert m.step(mut s, Press { enter: true }) == .Play
+    m = Menu.new()
+    m.saved = 11
+    assert m.rows() == 5
+    m.row = 1
+    assert m.step(mut s, Press { enter: true }) == .Play
+    m.open = true
+    m.row = 0
+    assert m.step(mut s, Press { enter: true }) == .Continue
+    assert !m.open
+    m.pause()
+    assert m.step(mut s, Press { enter: true }) == .Play
+    m.pause()
+    m.row = 1
+    assert m.step(mut s, Press { enter: true }) == .Restart
+}
+
+test "every menu page draws, and every key has a name" {
+    let s = Screen.new()
+    let m = Menu.new()
+    let set = Settings.new()
+    for started in 0..2 {
+        m.started = started == 1
+        for page in 0..3 {
+            m.page = match page { 0 => .Home, 1 => .Settings, _ => .Controls }
+            for i in 0..m.rows() {
+                m.row = i
+                m.time += 1.7
+                m.draw(set, mut s)
+                // Everything stays above the hint line.
+                assert m.row_y(i) + 14 < 286
+            }
+        }
+    }
+    for level in 0..11 { s.brighten(level.to_u8()) }
+    for k in 0..256 { assert key_name(k.to_u8()).len() > 0 && key_name(k.to_u8()).len() < 16 }
+}

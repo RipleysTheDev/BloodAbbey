@@ -1,0 +1,19 @@
+Package {
+    name: "bloodabbey"
+    version: "0.1.0"
+    entry: "bloodabbey.main"
+    ffi: Ffi {
+        symbols: [
+            "RegisterClassA", "CreateWindowExA", "GetModuleHandleA", "GetProcAddress", "LoadCursorA",
+            "PeekMessageA", "TranslateMessage", "DispatchMessageA", "IsWindow", "DestroyWindow",
+            "GetDC", "ReleaseDC", "GetClientRect", "StretchDIBits", "PatBlt", "SetStretchBltMode",
+            "GetAsyncKeyState", "GetForegroundWindow", "GetCursorPos", "SetCursorPos", "ShowCursor",
+            "SetProcessDPIAware", "Sleep", "timeBeginPeriod", "waveOutOpen", "waveOutPrepareHeader", "waveOutWrite", "GlobalAlloc", "RtlMoveMemory", "ClientToScreen",
+            "SetWindowLongPtrA", "SetWindowPos", "GetSystemMetrics", "RegGetValueA", "RegSetKeyValueA"
+        ]
+        windows: Link {
+            libs: ["user32", "gdi32", "winmm", "kernel32", "advapi32"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
+    }
+}

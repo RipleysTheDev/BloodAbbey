@@ -1,0 +1,1072 @@
+namespace bloodabbey
+
+@derive(Copy)
+pub struct Input { forward: f64 = 0.0, strafe: f64 = 0.0, turn: f64 = 0.0, fire: bool = false, open: bool = false, run: bool = false, weapon: u64 = 0 }
+
+@derive(Copy, Eq)
+pub enum Mood { Idle, Chase, Attack, Hurt, Dead }
+
+@derive(Copy)
+pub struct Monster { kind: u64, x: f64, y: f64, z: f64, hp: f64, mood: Mood, timer: f64, wait: f64, side: f64, full: f64, beat: u64, hue: u32 }
+
+@derive(Copy)
+pub struct Kind { hp: f64, speed: f64, damage: f64, reach: f64, size: f64, shots: u64, pause: f64 }
+
+@derive(Copy)
+pub struct Bolt { x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, life: f64, damage: f64, mine: bool, wheel: bool = false }
+
+@derive(Copy)
+pub struct Item { mark: u8, x: f64, y: f64, z: f64, gone: f64 }
+
+@derive(Copy)
+pub struct Puff { x: f64, y: f64, z: f64, life: f64, size: f64, tex: u64 }
+
+@derive(Copy, Eq)
+pub enum Phase { Playing, Died, Won }
+
+pub struct Game {
+    level: Level
+    stage: u64
+    phase: Phase
+    secret: bool
+    boss_awake: bool
+    x: f64
+    y: f64
+    z: f64
+    fall: f64
+    angle: f64
+    bob: f64
+    time: f64
+    health: f64
+    nails: u64
+    shot: u64
+    embers: u64
+    storm: u64
+    has_horn: bool
+    has_thurible: bool
+    has_lantern: bool
+    // Bone Harrow, Rose Lens, Drowned Bell.
+    special: [bool; 3]
+    secrets: u64
+    hidden: u64
+    has_key: bool
+    weapon: u64
+    cool: f64
+    flash: f64
+    pain: f64
+    gain: f64
+    burn: f64
+    kills: u64
+    total: u64
+    note: str
+    note_time: f64
+    monsters: Vec<Monster>
+    bolts: Vec<Bolt>
+    items: Vec<Item>
+    puffs: Vec<Puff>
+    sounds: Vec<(u64, f64)>
+    seed: u64
+    // Supplies the player arrived with, given back after a death.
+    brought: Supplies
+}
+
+@derive(Copy)
+pub struct Supplies { nails: u64 = 50, shot: u64 = 0, embers: u64 = 0, storm: u64 = 0, horn: bool = false, thurible: bool = false, lantern: bool = false, special: [bool; 3] = [false, false, false] }
+
+const RADIUS: f64 = 0.24
+// Balance, tuned with balance.blood. Growth is per level of depth.
+const HP_GROWTH: f64 = 0.004
+const DAMAGE: f64 = 1.5
+const DAMAGE_GROWTH: f64 = 0.005
+const KEEPER_HP: f64 = 1300.0
+const KEEPER_GROWTH: f64 = 27.0
+const GRAND: f64 = 1.25
+// The most a player can carry of each kind of ammunition.
+const BAG: [u64; 4] = [200, 40, 15, 200]
+// Half the width of a monster. It must stand on the same corners it moves by, or a drop wedges it.
+const BODY: f64 = 0.27
+const EYE: f64 = 0.62
+const STEP: f64 = 0.27
+
+// Regular monsters in the order the game brings them in.
+pub fn kind_at(n: u64) -> u64 {
+    let order: [u8; 20] = [0, 1, 3, 4, 6, 5, 17, 9, 8, 16, 23, 21, 7, 19, 25, 24, 18, 22, 20, 2]
+    order[n].to_u64()
+}
+
+pub fn is_boss(k: u64) -> bool { k >= 10 && k < 16 }
+
+pub fn kind_of(k: u64) -> Kind {
+    match k {
+        0 => Kind { hp: 30.0, speed: 1.7, damage: 9.0, reach: 0.95, size: 0.95, shots: 0, pause: 0.9 },
+        1 => Kind { hp: 45.0, speed: 1.1, damage: 10.0, reach: 9.0, size: 1.05, shots: 1, pause: 1.8 },
+        2 => Kind { hp: 320.0, speed: 0.9, damage: 14.0, reach: 11.0, size: 1.6, shots: 5, pause: 1.7 },
+        3 => Kind { hp: 18.0, speed: 2.3, damage: 6.0, reach: 6.0, size: 0.8, shots: 1, pause: 1.5 },
+        4 => Kind { hp: 60.0, speed: 2.7, damage: 13.0, reach: 1.0, size: 1.1, shots: 0, pause: 1.1 },
+        5 => Kind { hp: 55.0, speed: 1.3, damage: 9.0, reach: 8.0, size: 1.05, shots: 3, pause: 2.1 },
+        6 => Kind { hp: 26.0, speed: 3.1, damage: 8.0, reach: 0.9, size: 0.8, shots: 0, pause: 0.8 },
+        7 => Kind { hp: 150.0, speed: 1.2, damage: 20.0, reach: 1.1, size: 1.25, shots: 0, pause: 1.2 },
+        8 => Kind { hp: 80.0, speed: 1.6, damage: 11.0, reach: 8.0, size: 1.15, shots: 2, pause: 1.7 },
+        9 => Kind { hp: 90.0, speed: 2.2, damage: 13.0, reach: 9.0, size: 1.1, shots: 1, pause: 1.4 },
+        10 => Kind { hp: 1.0, speed: 1.2, damage: 12.0, reach: 14.0, size: 1.9, shots: 7, pause: 1.5 },
+        11 => Kind { hp: 1.0, speed: 0.9, damage: 14.0, reach: 16.0, size: 2.0, shots: 7, pause: 1.6 },
+        12 => Kind { hp: 1.0, speed: 1.0, damage: 13.0, reach: 14.0, size: 2.0, shots: 7, pause: 1.5 },
+        13 => Kind { hp: 1.0, speed: 1.1, damage: 13.0, reach: 15.0, size: 2.0, shots: 7, pause: 1.4 },
+        14 => Kind { hp: 1.0, speed: 1.6, damage: 13.0, reach: 16.0, size: 1.9, shots: 7, pause: 1.3 },
+        15 => Kind { hp: 1.0, speed: 1.0, damage: 14.0, reach: 20.0, size: 2.2, shots: 9, pause: 1.3 },
+        16 => Kind { hp: 70.0, speed: 1.5, damage: 12.0, reach: 10.0, size: 1.1, shots: 2, pause: 1.4 },
+        17 => Kind { hp: 55.0, speed: 3.2, damage: 14.0, reach: 1.0, size: 0.95, shots: 0, pause: 0.9 },
+        18 => Kind { hp: 140.0, speed: 1.5, damage: 18.0, reach: 1.1, size: 1.25, shots: 0, pause: 1.0 },
+        19 => Kind { hp: 95.0, speed: 2.1, damage: 12.0, reach: 9.0, size: 1.15, shots: 3, pause: 1.7 },
+        20 => Kind { hp: 210.0, speed: 1.0, damage: 17.0, reach: 10.0, size: 1.2, shots: 2, pause: 1.6 },
+        21 => Kind { hp: 130.0, speed: 1.3, damage: 15.0, reach: 8.0, size: 1.15, shots: 3, pause: 1.6 },
+        22 => Kind { hp: 190.0, speed: 1.4, damage: 16.0, reach: 9.0, size: 1.25, shots: 4, pause: 1.8 },
+        23 => Kind { hp: 40.0, speed: 3.4, damage: 12.0, reach: 0.95, size: 0.85, shots: 0, pause: 0.7 },
+        24 => Kind { hp: 85.0, speed: 2.7, damage: 14.0, reach: 10.0, size: 1.1, shots: 2, pause: 1.3 },
+        _ => Kind { hp: 300.0, speed: 0.9, damage: 18.0, reach: 11.0, size: 1.4, shots: 5, pause: 1.7 },
+    }
+}
+
+fn sprite_base(k: u64) -> u64 { if k < 3 { k * 5 } else if k < 16 { 8 + k * 5 } else { 15 + k * 5 } }
+
+// Each level has its own keeper: one of seven bodies in one of six colourings.
+pub fn boss_kind(stage: u64) -> u64 { if stage == SECRET { 14 } else if stage + 2 >= LEVELS { 15 } else if stage % 6 == 0 { 2 } else { 9 + stage % 6 } }
+
+fn boss_name(stage: u64) -> str {
+    let first = match stage / 6 { 0 => "", 1 => "HOLLOW ", 2 => "DROWNED ", 3 => "SCORCHED ", 4 => "GILDED ", 5 => "STARVED ", _ => "LAST " }
+    let body = match boss_kind(stage) { 2 => "BELL GOLEM", 10 => "THORN ABBESS", 11 => "ORGAN COLOSSUS", 12 => "BISHOP", 13 => "CANDLE HYDRA", 14 => "ROSE WINDOW", _ => "RAIN MOTHER" }
+    if stage == SECRET { "THE LAST WARNING" } else if stage + 2 >= LEVELS { "THE RAIN MOTHER" } else { "THE $first$body" }
+}
+
+@overflow(wrap)
+fn Game.random(mut g: Game) -> f64 {
+    g.seed = g.seed * 6364136223846793005 + 1442695040888963407
+    ((g.seed >> 40) & 0xFFFF).to_f64() / 65536.0
+}
+
+fn Game.say(mut g: Game, text: str) {
+    g.note = text.clone()
+    g.note_time = 2.5
+}
+
+fn level_name(stage: u64) -> str {
+    match stage {
+        0 => { return "THE RED ABBEY" }
+        1 => { return "THE FLOODED UNDERCROFT" }
+        2 => { return "THE BELFRY" }
+        40 => { return "THE DRY CHAPEL" }
+        39 => { return "THE HEART OF THE STORM" }
+        _ => {}
+    }
+    let first = match stage % 10 { 0 => "WEEPING", 1 => "SUNKEN", 2 => "THORNED", 3 => "SILENT", 4 => "BROKEN", 5 => "CROOKED", 6 => "HUNGRY", 7 => "BLIND", 8 => "NAMELESS", _ => "FINAL" }
+    let last = match stage / 10 { 0 => "CLOISTER", 1 => "CRYPT", 2 => "FURNACE", _ => "SANCTUM" }
+    "THE $first $last"
+}
+
+// Adds a monster. The keeper of a level is sized and hardened by depth; the first three are gentler.
+fn Game.summon(mut g: Game, k: u64, x: f64, y: f64, z: f64, keeper: bool) {
+    let deep = depth(g.stage).to_f64()
+    let hp = if keeper { (KEEPER_HP + deep * KEEPER_GROWTH) * (if is_grand(g.stage) { GRAND } else { 1.0 }) * (if g.stage < 3 { 0.7 } else { 1.0 }) } else { kind_of(k).hp * (1.0 + deep * HP_GROWTH) }
+    g.monsters.push(Monster { kind: k, x, y, z, hp, mood: .Idle, timer: 0.0, wait: 0.5, side: 1.0, full: if keeper { hp } else { 0.0 }, beat: 0, hue: if !keeper { 0 } else if g.stage == SECRET { RED } else { (g.stage / 6 % 6).to_u32() } })
+}
+
+// A keeper close to its end turns red, moves faster and strikes more often.
+fn Monster.raging(m: Monster) -> bool { m.full > 0.0 && m.mood != .Dead && m.hp < m.full * 0.4 }
+
+// Half the width of the ground it needs. Keepers are too broad for doorways, so they stay in their halls.
+fn Monster.body(m: Monster, grand: bool) -> f64 { if m.full > 0.0 { m.size(grand) * 0.4 } else { BODY } }
+
+fn Monster.size(m: Monster, grand: bool) -> f64 { kind_of(m.kind).size * (if m.full > 0.0 && grand { 1.4 } else { 1.0 }) }
+
+pub fn Game.start(stage: u64) -> Game {
+    let level = Level.load(stage)
+    let g = Game {
+        level: Level { cells: [], spawns: [] }, stage, phase: .Playing, secret: false, boss_awake: false, x: 2.5, y: 2.5, z: 0.0, fall: 0.0, angle: 0.0, bob: 0.0, time: 0.0,
+        health: 100.0, nails: 50, shot: 0, embers: 0, storm: 0, has_horn: false, has_thurible: false, has_lantern: false, special: [false, false, false], secrets: 0, hidden: 0, has_key: false, weapon: 0, cool: 0.0, flash: 0.0, pain: 0.0, gain: 0.0, burn: 0.0,
+        kills: 0, total: 0, note: "", note_time: 0.0, monsters: [], bolts: [], items: [], puffs: [], sounds: [], seed: 77 + stage, brought: Supplies {}
+    }
+    for s in level.spawns {
+        let z = level.at(s.x, s.y).floor
+        let kind: i64 = match s.mark { 't' => 0, 'm' => 1, 'g' | 'a' => boss_kind(stage).to_i64(), 'w' => 3, 'p' => 4, n if n >= 200 => kind_at((n - 200).to_u64()).to_i64(), _ => -1 }
+        if s.mark == 'P' {
+            g.x = s.x
+            g.y = s.y
+            g.z = z
+            // Look into the map, not at the outer wall.
+            if s.x > MAP_W.to_f64() * 0.5 { g.angle = 3.14159265 }
+        } else if kind >= 0 {
+            let k = kind.to_u64()
+            g.summon(if s.mark == 'g' && stage == 2 { 2 } else { k }, s.x, s.y, z, s.mark == 'a' || (s.mark == 'g' && stage < 2))
+            g.total += 1
+        } else {
+            g.items.push(Item { mark: s.mark, x: s.x, y: s.y, z, gone: 0.0 })
+        }
+    }
+    g.level = move level
+    for c in g.level.cells { if c.high == 7.0 { g.hidden += 1 } }
+    g.hidden = g.hidden / 4
+    let place = level_name(stage)
+    g.say(if stage == SECRET { place } else { "${stage + 1}. $place" })
+    g
+}
+
+fn Game.start_with(stage: u64, b: Supplies) -> Game {
+    let g = Game.start(stage)
+    g.nails = b.nails
+    g.shot = b.shot
+    g.embers = b.embers
+    g.storm = b.storm
+    g.has_horn = b.horn
+    g.has_thurible = b.thurible
+    g.has_lantern = b.lantern
+    g.special = b.special
+    g.weapon = if b.horn && b.shot > 0 { 1 } else { 0 }
+    g.brought = b
+    g
+}
+
+// Starts the level again after a death.
+pub fn Game.retry(g: Game) -> Game { Game.start_with(g.stage, g.brought) }
+
+// Carries weapons and supplies into the next level.
+pub fn Game.next(g: Game) -> Game {
+    if g.stage + 1 == SECRET { return Game.start(0) }
+    let to = if g.secret { SECRET } else if g.stage == SECRET { SECRET_FROM + 1 } else { g.stage + 1 }
+    let n = Game.start_with(to, Supplies { nails: std.num.max(g.nails, 50), shot: g.shot, embers: g.embers, storm: g.storm, horn: g.has_horn, thurible: g.has_thurible, lantern: g.has_lantern, special: g.special })
+    n.health = std.num.max(g.health, 75.0)
+    n
+}
+
+// Whether a body with feet at z fits at a point.
+fn fits(l: Level, x: f64, y: f64, z: f64, r: f64) -> bool {
+    // Points no more than a cell apart, so a pillar cannot slip between them.
+    let n = (r * 2.0).to_u64() + 1
+    for i in 0..(n + 1) * (n + 1) {
+        let px = x - r + (i % (n + 1)).to_f64() * r * 2.0 / n.to_f64()
+        let py = y - r + (i / (n + 1)).to_f64() * r * 2.0 / n.to_f64()
+        let c = l.at(px, py)
+        if c.kind == .Wall || c.floor - z > STEP || c.ceil - std.num.max(c.floor, z) < 0.8 { return false }
+    }
+    true
+}
+
+// Highest floor under a body.
+fn ground(l: Level, x: f64, y: f64, r: f64) -> f64 {
+    let a = std.num.max(l.at(x - r, y - r).floor, l.at(x + r, y - r).floor)
+    std.num.max(a, std.num.max(l.at(x - r, y + r).floor, l.at(x + r, y + r).floor))
+}
+
+// Distance a ray travels before it meets masonry, at most `far`.
+fn ray(l: Level, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, far: f64) -> f64 {
+    let t = 0.0
+    while t < far {
+        let c = l.at(x + dx * t, y + dy * t)
+        let h = z + dz * t
+        if c.kind == .Wall || h < c.floor || h > c.ceil { return t }
+        t += 0.04
+    }
+    far
+}
+
+fn Game.sees(g: Game, x: f64, y: f64, z: f64) -> bool {
+    let dx = g.x - x
+    let dy = g.y - y
+    let dz = g.z + EYE - z
+    ray(g.level, x, y, z, dx, dy, dz, 1.0) >= 1.0
+}
+
+fn Game.hurt_player(mut g: Game, n: f64) {
+    if g.phase != .Playing { return }
+    // Hits that land together count less, or one volley at arm's length would kill outright.
+    g.health -= if g.pain > 0.4 { n * 0.15 } else { n }
+    g.pain = 0.5
+    g.sounds.push((4, 0.8))
+    if g.health <= 0.0 {
+        g.health = 0.0
+        g.phase = .Died
+    }
+}
+
+fn Game.hurt_monster(mut g: Game, i: u64, n: f64) {
+    let m = g.monsters[i]
+    let calm = !m.raging()
+    m.hp -= n
+    // A keeper shot from afar wakes just as if it had seen the player.
+    if m.full > 0.0 { g.boss_awake = true }
+    if m.hp <= 0.0 {
+        m.mood = .Dead
+        g.kills += 1
+        g.sounds.push((7, 0.9))
+        if m.full > 0.0 {
+            g.sounds.push((19, 1.0))
+            g.say("${boss_name(g.stage)} FALLS")
+        }
+    } else {
+        // Bosses and the heaviest monsters never flinch.
+        if m.full == 0.0 && n * 6.0 > m.hp * 0.5 {
+            m.mood = .Hurt
+            m.timer = 0.22
+        } else if m.mood == .Idle { m.mood = .Chase }
+        g.sounds.push((6, 0.6))
+        if calm && m.raging() { g.sounds.push((19, 1.0)) }
+    }
+    g.monsters[i] = m
+}
+
+// Where shots aim: the middle of a monster, but low enough to pass a doorway in front of a giant.
+fn chest(size: f64) -> f64 { std.num.min(size * 0.5, 0.7) }
+
+fn Game.shoot(mut g: Game, angle: f64, damage: f64, tex: u64) {
+    let dx = angle.cos()
+    let dy = angle.sin()
+    let eye = g.z + EYE
+    let best = 40.0
+    let slope = 0.0
+    let target: i64 = -1
+    for i in 0..g.monsters.len() {
+        let m = g.monsters[i]
+        if m.mood == .Dead { continue }
+        let ox = m.x - g.x
+        let oy = m.y - g.y
+        let along = ox * dx + oy * dy
+        let size = m.size(is_grand(g.stage))
+        // A monster standing on the player is hit whichever way the shot goes.
+        let touching = ox * ox + oy * oy < 0.12
+        if !touching && (along < 0.1 || along > best || (ox * dy - oy * dx).abs() > size * 0.34) { continue }
+        if touching { along = 0.1 }
+        // Aim adjusts itself up and down.
+        let dz = (m.z + chest(size) - eye) / along
+        if ray(g.level, g.x, g.y, eye, dx, dy, dz, along) < along - 0.3 { continue }
+        best = along
+        slope = dz
+        target = i.to_i64()
+    }
+    if target >= 0 {
+        g.hurt_monster(target.to_u64(), damage)
+        best -= 0.2
+    } else {
+        best = ray(g.level, g.x, g.y, eye, dx, dy, 0.0, 40.0) - 0.08
+    }
+    g.puffs.push(Puff { x: g.x + dx * best, y: g.y + dy * best, z: eye + slope * best - 0.12, life: 0.16, size: 0.24, tex })
+}
+
+pub fn Game.ammo(g: Game, w: u64) -> u64 { match w { 0 | 4 => g.nails, 1 => g.shot, 2 | 6 => g.embers, _ => g.storm } }
+
+fn Game.owns(g: Game, w: u64) -> bool { match w { 0 => true, 1 => g.has_horn, 2 => g.has_thurible, 3 => g.has_lantern, _ => g.special[w - 4] } }
+
+// What one use of a weapon takes. Special weapons are hungry.
+fn cost(w: u64) -> u64 { match w { 4 => 6, 5 => 15, 6 => 3, _ => 1 } }
+
+fn Game.fire(mut g: Game) {
+    if g.ammo(g.weapon) < cost(g.weapon) {
+        // Reach for the best weapon that still has something in it.
+        for w in 0..4 { if g.owns(w) && g.ammo(w) > 0 { g.weapon = w } }
+        g.cool = 0.3
+        if g.ammo(g.weapon) < cost(g.weapon) { g.sounds.push((13, 0.6)) }
+        return
+    }
+    g.flash = 0.1
+    match g.weapon {
+        0 => {
+            g.nails -= 1
+            g.cool = 0.17
+            g.sounds.push((0, 0.6))
+            let a = g.angle + (g.random() - 0.5) * 0.04
+            g.shoot(a, 11.0 + g.random() * 5.0, 16)
+        }
+        1 => {
+            g.shot -= 1
+            g.cool = 0.8
+            g.sounds.push((1, 1.0))
+            for i in 0..9 {
+                let a = g.angle + (i.to_f64() - 4.0) * 0.022 + (g.random() - 0.5) * 0.02
+                g.shoot(a, 9.0 + g.random() * 5.0, 16)
+            }
+        }
+        2 => {
+            g.embers -= 1
+            g.cool = 0.9
+            g.sounds.push((15, 0.9))
+            let c = g.angle.cos()
+            let s = g.angle.sin()
+            g.bolts.push(Bolt { x: g.x + c * 0.3, y: g.y + s * 0.3, z: g.z + EYE - 0.08, vx: c * 9.0, vy: s * 9.0, vz: g.aim_slope() * 9.0, life: 4.0, damage: 150.0, mine: true })
+        }
+        4 => {
+            g.nails -= cost(4)
+            g.cool = 0.8
+            g.sounds.push((21, 0.9))
+            let c = g.angle.cos()
+            let s = g.angle.sin()
+            g.bolts.push(Bolt { x: g.x + c * 0.2, y: g.y + s * 0.2, z: g.z + 0.4, vx: c * 7.0, vy: s * 7.0, vz: g.aim_slope() * 7.0, life: 3.5, damage: 24.0, mine: true, wheel: true })
+        }
+        5 => {
+            g.storm -= cost(5)
+            g.cool = 1.0
+            g.flash = 0.2
+            g.sounds.push((22, 1.0))
+            g.beam(130.0)
+        }
+        6 => {
+            g.embers -= cost(6)
+            g.cool = 1.6
+            g.flash = 0.3
+            g.sounds.push((23, 1.0))
+            g.toll(140.0)
+        }
+        _ => {
+            g.storm -= 1
+            g.cool = 0.07
+            g.sounds.push((17, 0.4))
+            let a = g.angle + (g.random() - 0.5) * 0.03
+            g.shoot(a, 13.0 + g.random() * 5.0, 94)
+        }
+    }
+}
+
+// Burns every monster in a line, as far as the first wall.
+fn Game.beam(mut g: Game, damage: f64) {
+    let dx = g.angle.cos()
+    let dy = g.angle.sin()
+    let eye = g.z + EYE
+    for i in 0..g.monsters.len() {
+        let m = g.monsters[i]
+        let ox = m.x - g.x
+        let oy = m.y - g.y
+        let along = std.num.max(ox * dx + oy * dy, 0.1)
+        let size = m.size(is_grand(g.stage))
+        if m.mood == .Dead || ox * dx + oy * dy < -0.3 || (ox * dy - oy * dx).abs() > size * 0.4 { continue }
+        if ray(g.level, g.x, g.y, eye, dx, dy, (m.z + chest(size) - eye) / along, along) >= along - 0.3 { g.hurt_monster(i, damage) }
+    }
+    let slope = g.aim_slope()
+    let far = std.num.min(ray(g.level, g.x, g.y, eye, dx, dy, slope, 40.0), 24.0)
+    let t = 0.8
+    while t < far {
+        g.puffs.push(Puff { x: g.x + dx * t, y: g.y + dy * t, z: eye + slope * t - 0.25, life: 0.15 + t * 0.015, size: 0.36, tex: 150 })
+        t += 0.45
+    }
+}
+
+// Strikes everything in sight nearby and shatters every bolt in the air around the player.
+fn Game.toll(mut g: Game, damage: f64) {
+    for i in 0..g.monsters.len() {
+        let m = g.monsters[i]
+        let d = ((m.x - g.x) * (m.x - g.x) + (m.y - g.y) * (m.y - g.y)).sqrt()
+        if m.mood != .Dead && d < 5.0 && g.sees(m.x, m.y, m.z + 0.6) { g.hurt_monster(i, damage * (1.0 - d * 0.12)) }
+    }
+    for i in 0..g.bolts.len() {
+        let b = g.bolts[i]
+        if !b.mine && (b.x - g.x).abs() < 5.0 && (b.y - g.y).abs() < 5.0 { g.bolts[i].life = 0.0 }
+    }
+    for i in 0..8 {
+        let a = i.to_f64() * 0.7854 + g.angle
+        g.puffs.push(Puff { x: g.x + a.cos() * 1.6, y: g.y + a.sin() * 1.6, z: g.z, life: 0.3, size: 1.2, tex: 151 })
+    }
+}
+
+// Slope towards the nearest monster in front, for thrown coals.
+fn Game.aim_slope(g: Game) -> f64 {
+    let best = 20.0
+    let slope = 0.0
+    for m in g.monsters {
+        let ox = m.x - g.x
+        let oy = m.y - g.y
+        let along = ox * g.angle.cos() + oy * g.angle.sin()
+        if m.mood == .Dead || along < 0.3 || along > best || (ox * g.angle.sin() - oy * g.angle.cos()).abs() > 0.6 { continue }
+        best = along
+        slope = (m.z + chest(kind_of(m.kind).size) - g.z - EYE) / along
+    }
+    slope
+}
+
+fn Game.explode(mut g: Game, x: f64, y: f64, z: f64, damage: f64) {
+    g.sounds.push((16, 1.0))
+    g.puffs.push(Puff { x, y, z: z - 0.8, life: 0.25, size: 1.6, tex: 93 })
+    for i in 0..g.monsters.len() {
+        let m = g.monsters[i]
+        let d = ((m.x - x) * (m.x - x) + (m.y - y) * (m.y - y)).sqrt()
+        if m.mood != .Dead && d < 1.9 { g.hurt_monster(i, damage * (1.0 - d * 0.4)) }
+    }
+    let d = ((g.x - x) * (g.x - x) + (g.y - y) * (g.y - y)).sqrt()
+    if d < 1.3 { g.hurt_player(26.0 * (1.0 - d * 0.6)) }
+}
+
+// Opens the door the player is facing.
+fn Game.use_door(mut g: Game) {
+    let bells = false
+    for m in g.monsters { if m.full > 0.0 && m.mood != .Dead { bells = true } }
+    for i in 1..6 {
+        let t = i.to_f64() * 0.25
+        let px = g.x + g.angle.cos() * t
+        let py = g.y + g.angle.sin() * t
+        let at = py.to_u64() * MAP_W + px.to_u64()
+        let c = g.level.cells[at]
+        if c.kind == .Wall { return }
+        if c.kind != .Door && c.kind != .Locked && c.kind != .Gate { continue }
+        if c.opening { continue }
+        let barred = if c.kind == .Locked && !g.has_key { "SEALED. FIND THE TEAL SIGIL" } else if c.kind == .Gate && bells { "THE GATE HOLDS WHILE ITS KEEPER LIVES" } else { "" }
+        if barred.len() > 0 {
+            if g.note_time > 2.0 { return }
+            g.say(barred)
+            g.sounds.push((11, 0.8))
+            return
+        }
+        // Side by side sealed doors open together.
+        for n in 0..g.level.cells.len() {
+            if n == at || (c.kind == .Locked && g.level.cells[n].kind == .Locked) { g.level.cells[n].opening = true }
+        }
+        g.sounds.push((2, 0.9))
+        return
+    }
+}
+
+fn Game.move_player(mut g: Game, inp: Input, dt: f64) {
+    g.angle += inp.turn
+    let c = g.angle.cos()
+    let s = g.angle.sin()
+    let mx = c * inp.forward - s * inp.strafe
+    let my = s * inp.forward + c * inp.strafe
+    let len = (mx * mx + my * my).sqrt()
+    if len > 0.01 {
+        let v = (if inp.run { 4.6 } else { 3.1 }) * dt / std.num.max(len, 1.0)
+        let nx = g.x + mx * v
+        let ny = g.y + my * v
+        if fits(g.level, nx, g.y, g.z, RADIUS) { g.x = nx }
+        if fits(g.level, g.x, ny, g.z, RADIUS) { g.y = ny }
+        let before = (g.bob / 3.1416).floor()
+        g.bob += dt * (if inp.run { 12.0 } else { 9.0 })
+        if (g.bob / 3.1416).floor() != before { g.sounds.push((14, 0.25)) }
+    }
+    let floor = ground(g.level, g.x, g.y, RADIUS)
+    if g.z < floor {
+        g.z = std.num.min(floor, g.z + dt * 3.0)
+        g.fall = 0.0
+    } else if g.z > floor {
+        g.fall += dt * 9.0
+        g.z = std.num.max(floor, g.z - g.fall * dt)
+    } else {
+        g.fall = 0.0
+    }
+    let here = g.level.at(g.x, g.y)
+    if here.kind == .Blood {
+        g.burn += dt
+        if g.burn > 0.6 {
+            g.burn = 0.0
+            g.hurt_player(4.0)
+        }
+    }
+    if here.kind == .Open && here.high == 7.0 {
+        // The whole room counts once.
+        for i in 0..g.level.cells.len() {
+            if g.level.cells[i].high == 7.0 && ((i % MAP_W).to_f64() + 0.5 - g.x).abs() < 2.0 && ((i / MAP_W).to_f64() + 0.5 - g.y).abs() < 2.0 { g.level.cells[i].high = 0.0 }
+        }
+        g.secrets += 1
+        g.sounds.push((24, 1.0))
+        g.say("A HIDDEN ROOM")
+    }
+    if here.kind == .Exit && g.phase == .Playing {
+        g.phase = .Won
+        g.secret = here.high > 8.0
+        g.sounds.push((12, 1.0))
+    }
+}
+
+fn Game.pick_up(mut g: Game) {
+    let i: u64 = 0
+    while i < g.items.len() {
+        let it = g.items[i]
+        if it.gone > 0.0 {
+            i += 1
+            continue
+        }
+        let near = (it.x - g.x) * (it.x - g.x) + (it.y - g.y) * (it.y - g.y) < 0.3
+        let took = near && match it.mark {
+            'h' => g.health < 100.0,
+            'o' => false,
+            'n' => g.nails < BAG[0],
+            'c' => g.shot < BAG[1],
+            'e' => g.embers < BAG[2],
+            'j' => g.storm < BAG[3],
+            _ => true,
+        }
+        if !took {
+            i += 1
+            continue
+        }
+        match it.mark {
+            'h' => {
+                g.health = std.num.min(100.0, g.health + 25.0)
+                g.say("MOONWATER")
+            }
+            'n' => {
+                g.nails += 30
+                g.say("A BUNDLE OF NAILS")
+            }
+            'c' => {
+                g.shot += 8
+                g.say("SHOT CANISTER")
+            }
+            'e' => {
+                g.embers += 5
+                g.say("A POT OF EMBERS")
+            }
+            'j' => {
+                g.storm += 50
+                g.say("A JAR OF STORM")
+            }
+            's' => {
+                if !g.has_horn { g.weapon = 1 }
+                g.has_horn = true
+                g.shot += 8
+                g.say("THE SCATTERHORN!")
+            }
+            'u' => {
+                if !g.has_thurible { g.weapon = 2 }
+                g.has_thurible = true
+                g.embers += 6
+                g.say("THE THURIBLE!")
+            }
+            'v' => {
+                if !g.has_lantern { g.weapon = 3 }
+                g.has_lantern = true
+                g.storm += 80
+                g.say("THE STORM LANTERN!")
+            }
+            'x' | 'y' | 'z' => {
+                let w = (it.mark - 'x').to_u64()
+                if !g.special[w] { g.weapon = 4 + w }
+                g.special[w] = true
+                match w {
+                    0 => {
+                        g.nails += 60
+                        g.say("THE BONE HARROW! IT EATS NAILS")
+                    }
+                    1 => {
+                        g.storm += 90
+                        g.say("THE ROSE LENS! IT DRINKS STORM")
+                    }
+                    _ => {
+                        g.embers += 9
+                        g.say("THE DROWNED BELL! IT BURNS EMBERS")
+                    }
+                }
+            }
+            _ => {
+                g.has_key = true
+                g.say("THE TEAL SIGIL")
+            }
+        }
+        g.nails = std.num.min(g.nails, BAG[0])
+        g.shot = std.num.min(g.shot, BAG[1])
+        g.embers = std.num.min(g.embers, BAG[2])
+        g.storm = std.num.min(g.storm, BAG[3])
+        g.gain = 0.3
+        g.sounds.push((3, 0.7))
+        // Health and ammunition come back; weapons and the sigil do not.
+        if it.mark == 'h' || it.mark == 'n' || it.mark == 'c' || it.mark == 'e' || it.mark == 'j' {
+            g.items[i].gone = 30.0
+            i += 1
+            continue
+        }
+        let last = g.items[g.items.len() - 1]
+        g.items[i] = last
+        g.items.truncate(g.items.len() - 1)
+    }
+}
+
+fn Game.throw(mut g: Game, m: Monster, angle: f64, z: f64, slope: f64, damage: f64) {
+    let v = 4.2 + depth(g.stage).to_f64() * 0.03
+    // Up close it starts nearer, or it would appear behind the player.
+    let ahead = std.num.min(0.3, ((g.x - m.x).abs() + (g.y - m.y).abs()) * 0.5)
+    g.bolts.push(Bolt { x: m.x + angle.cos() * ahead, y: m.y + angle.sin() * ahead, z, vx: angle.cos() * v, vy: angle.sin() * v, vz: slope * v, life: 5.0, damage, mine: false })
+}
+
+fn Game.attack(mut g: Game, m: Monster, k: Kind, dist: f64) {
+    let deep = depth(g.stage)
+    let damage = k.damage * (DAMAGE + deep.to_f64() * DAMAGE_GROWTH)
+    if k.shots == 0 {
+        if dist < k.reach + 0.3 && (g.z - m.z).abs() < 0.8 { g.hurt_player(damage * (0.7 + g.random() * 0.6)) }
+        return
+    }
+    let keeper = m.full > 0.0
+    g.sounds.push((if m.kind == 2 { 10 } else { 8 }, 0.7))
+    let z = m.z + std.num.min(k.size * 0.55, 0.9)
+    let base = (g.y - m.y).atan2(g.x - m.x)
+    let slope = (g.z + 0.45 - z) / std.num.max(dist, 0.5)
+    let ring = keeper && m.beat % 3 == 1
+    if keeper && m.beat % 3 == 2 {
+        // Every third move calls for help, as long as the hall is not already full.
+        let alive: u64 = 0
+        for o in g.monsters { if o.mood != .Dead && (o.x - m.x).abs() < 14.0 && (o.y - m.y).abs() < 8.0 { alive += 1 } }
+        let calls = if is_grand(g.stage) { 3 + deep / 20 } else { 1 + deep / 20 }
+        for i in 0..calls {
+            let a = base + 1.2 + i.to_f64() * 1.1
+            let x = m.x + a.cos() * 1.8
+            let y = m.y + a.sin() * 1.8
+            if alive + i < 6 + deep / 12 && fits(g.level, x, y, m.z, 0.3) {
+                let n = (g.random() * std.num.min(3.0 + deep.to_f64() * 0.3, 14.0)).to_u64()
+                g.summon(kind_at(n), x, y, m.z, false)
+                g.monsters[g.monsters.len() - 1].mood = .Chase
+                g.total += 1
+                g.puffs.push(Puff { x, y, z: m.z, life: 0.3, size: 1.0, tex: 93 })
+            }
+        }
+        g.sounds.push((19, 0.7))
+        return
+    }
+    let shots = if ring { 12 + deep / 5 } else if keeper { 3 + deep / 8 } else { k.shots }
+    let gap = if ring { 6.2832 / shots.to_f64() } else if keeper { 0.17 } else { 0.24 }
+    for i in 0..shots {
+        let a = base + (i.to_f64() - (shots - 1).to_f64() * 0.5) * gap
+        g.throw(m, a, z, slope, damage)
+    }
+}
+
+fn Game.move_monsters(mut g: Game, dt: f64) {
+    for i in 0..g.monsters.len() {
+        let m = g.monsters[i]
+        if m.mood == .Dead { continue }
+        let k = kind_of(m.kind)
+        let body = m.body(is_grand(g.stage))
+        let dx = g.x - m.x
+        let dy = g.y - m.y
+        let dist = std.num.max((dx * dx + dy * dy).sqrt(), 0.01)
+        let sees = dist < 16.0 && g.sees(m.x, m.y, m.z + 0.6)
+        m.timer -= dt
+        m.wait -= dt
+        match m.mood {
+            .Idle => {
+                if sees {
+                    m.mood = .Chase
+                    m.wait = 0.4 + g.random() * 0.6
+                    if m.full > 0.0 {
+                        g.boss_awake = true
+                        g.sounds.push((19, 1.0))
+                        g.say(boss_name(g.stage))
+                    } else { g.sounds.push((if m.kind == 2 { 10 } else { 5 }, std.num.min(1.0, 3.0 / dist))) }
+                }
+            }
+            .Hurt => { if m.timer <= 0.0 { m.mood = .Chase } }
+            .Attack => {
+                if m.timer <= 0.0 {
+                    if sees { g.attack(m, k, dist) }
+                    m.mood = .Chase
+                    m.beat += 1
+                    m.wait = k.pause * (0.7 + g.random() * 0.6) * (if m.raging() { 0.55 } else { 1.0 })
+                }
+            }
+            _ => {
+                if sees && dist < k.reach && m.wait <= 0.0 {
+                    m.mood = .Attack
+                    m.timer = if k.shots == 0 { 0.25 } else { 0.4 }
+                } else if dist > 0.7 {
+                    if m.timer <= 0.0 {
+                        m.timer = 0.5 + g.random()
+                        m.side = (g.random() - 0.5) * (if m.kind == 3 { 2.4 } else { 1.0 })
+                    }
+                    let v = k.speed * dt * (if m.raging() { 1.3 } else { 1.0 })
+                    let vx = (dx - dy * m.side) / dist * v
+                    let vy = (dy + dx * m.side) / dist * v
+                    if fits(g.level, m.x + vx, m.y, m.z, body) { m.x += vx }
+                    if fits(g.level, m.x, m.y + vy, m.z, body) { m.y += vy }
+                }
+            }
+        }
+        m.z = ground(g.level, m.x, m.y, BODY)
+        g.monsters[i] = m
+    }
+}
+
+fn blocked(c: Cell, z: f64) -> bool { c.kind == .Wall || z < c.floor || z > c.ceil }
+
+fn Game.move_bolts(mut g: Game, dt: f64) {
+    let i: u64 = 0
+    while i < g.bolts.len() {
+        let b = g.bolts[i]
+        b.x += b.vx * dt
+        b.y += b.vy * dt
+        b.z += b.vz * dt
+        b.life -= dt
+        if b.wheel {
+            // It grinds through whatever it meets and springs off walls.
+            let old = g.bolts[i]
+            if blocked(g.level.at(b.x, b.y), b.z) {
+                let side = blocked(g.level.at(b.x, old.y), b.z)
+                let end = blocked(g.level.at(old.x, b.y), b.z)
+                if side || !end { b.vx = 0.0 - b.vx }
+                if end || !side { b.vy = 0.0 - b.vy }
+                b.x = old.x
+                b.y = old.y
+                b.z = old.z
+                b.vz = 0.0
+                b.life -= 0.3
+                g.sounds.push((9, 0.3))
+            }
+            if (b.life * 12.0).floor() != (old.life * 12.0).floor() {
+                for n in 0..g.monsters.len() {
+                    let m = g.monsters[n]
+                    let r = m.size(is_grand(g.stage)) * 0.4 + 0.15
+                    if m.mood != .Dead && (m.x - b.x).abs() < r && (m.y - b.y).abs() < r && (m.z + 0.5 - b.z).abs() < 1.2 { g.hurt_monster(n, b.damage) }
+                }
+            }
+            if b.life > 0.0 {
+                g.bolts[i] = b
+                i += 1
+                continue
+            }
+        }
+        let c = g.level.at(b.x, b.y)
+        let dx = b.x - g.x
+        let dy = b.y - g.y
+        let hit = false
+        if b.mine && !b.wheel {
+            for m in g.monsters {
+                let r = m.size(is_grand(g.stage)) * 0.36
+                if m.mood != .Dead && (m.x - b.x).abs() < r && (m.y - b.y).abs() < r && b.z > m.z - 0.2 && b.z < m.z + m.size(true) { hit = true }
+            }
+        }
+        let struck = !b.mine && dx * dx + dy * dy < 0.1 && b.z > g.z - 0.1 && b.z < g.z + 0.9
+        if struck { g.hurt_player(b.damage * (0.7 + g.random() * 0.6)) }
+        if hit || struck || b.life <= 0.0 || c.kind == .Wall || b.z < c.floor || b.z > c.ceil {
+            if b.mine && !b.wheel { g.explode(b.x - b.vx * dt, b.y - b.vy * dt, b.z, b.damage) } else {
+                g.sounds.push((9, 0.4))
+                g.puffs.push(Puff { x: b.x - b.vx * dt, y: b.y - b.vy * dt, z: b.z - 0.12, life: 0.2, size: 0.24, tex: 16 })
+            }
+            let last = g.bolts[g.bolts.len() - 1]
+            g.bolts[i] = last
+            g.bolts.truncate(g.bolts.len() - 1)
+        } else {
+            g.bolts[i] = b
+            i += 1
+        }
+    }
+}
+
+fn Game.move_doors(mut g: Game, dt: f64) {
+    for i in 0..g.level.cells.len() {
+        let c = g.level.cells[i]
+        if c.kind == .Lift {
+            // Lifts ride up and down for ever, resting at each end.
+            c.timer -= dt
+            if c.timer <= 0.0 {
+                let to = if c.opening { c.high } else { c.low }
+                c.floor = if c.opening { std.num.min(to, c.floor + dt * 0.9) } else { std.num.max(to, c.floor - dt * 0.9) }
+                if c.floor == to {
+                    c.opening = !c.opening
+                    c.timer = 1.8
+                    let dx = g.x - (i % MAP_W).to_f64()
+                    let dy = g.y - (i / MAP_W).to_f64()
+                    if dx * dx + dy * dy < 30.0 { g.sounds.push((18, 0.4)) }
+                }
+            }
+            g.level.cells[i] = c
+            continue
+        }
+        if c.kind != .Door && c.kind != .Locked && c.kind != .Gate { continue }
+        if c.opening {
+            c.ceil = std.num.min(c.top, c.ceil + dt * 1.6)
+            if c.ceil >= c.top { c.timer += dt }
+            // Plain doors close again once the way is clear.
+            if c.kind == .Door && c.timer > 4.0 {
+                let cx = (i % MAP_W).to_f64() + 0.5
+                let cy = (i / MAP_W).to_f64() + 0.5
+                let clear = (g.x - cx).abs() > 0.9 || (g.y - cy).abs() > 0.9
+                for m in g.monsters { if m.mood != .Dead && (m.x - cx).abs() < 0.9 && (m.y - cy).abs() < 0.9 { clear = false } }
+                if clear {
+                    c.opening = false
+                    c.timer = 0.0
+                }
+            }
+        } else {
+            let cx = (i % MAP_W).to_f64() + 0.5
+            let cy = (i / MAP_W).to_f64() + 0.5
+            if c.ceil > c.floor {
+                if (g.x - cx).abs() < 0.78 && (g.y - cy).abs() < 0.78 { c.opening = true }
+                for m in g.monsters { if m.mood != .Dead && (m.x - cx).abs() < 0.78 && (m.y - cy).abs() < 0.78 { c.opening = true } }
+            }
+            if !c.opening { c.ceil = std.num.max(c.floor, c.ceil - dt * 1.6) }
+        }
+        g.level.cells[i] = c
+    }
+}
+
+pub fn Game.step(mut g: Game, inp: Input, dt: f64) {
+    if g.phase != .Won { g.time += dt }
+    g.flash = std.num.max(0.0, g.flash - dt)
+    g.pain = std.num.max(0.0, g.pain - dt)
+    g.gain = std.num.max(0.0, g.gain - dt)
+    g.note_time -= dt
+    g.cool -= dt
+    let n: u64 = 0
+    while n < g.puffs.len() {
+        g.puffs[n].life -= dt
+        if g.puffs[n].life <= 0.0 {
+            let last = g.puffs[g.puffs.len() - 1]
+            g.puffs[n] = last
+            g.puffs.truncate(g.puffs.len() - 1)
+        } else { n += 1 }
+    }
+    for i in 0..g.items.len() {
+        if g.items[i].gone > 0.0 {
+            g.items[i].gone -= dt
+            if g.items[i].gone <= 0.0 { g.sounds.push((20, 0.3)) }
+        }
+    }
+    g.move_doors(dt)
+    if g.phase == .Won { return }
+    if g.phase == .Playing {
+        if inp.weapon > 0 && inp.weapon < 8 && g.owns(inp.weapon - 1) { g.weapon = inp.weapon - 1 }
+        g.move_player(inp, dt)
+        g.pick_up()
+        if inp.open { g.use_door() }
+        if inp.fire && g.cool <= 0.0 { g.fire() }
+    }
+    g.move_monsters(dt)
+    g.move_bolts(dt)
+}
+
+pub fn Game.draw(g: Game, mut s: Screen, art: Art) {
+    let sway = g.bob.sin()
+    let cam = Camera { x: g.x, y: g.y, z: g.z + (if g.phase == .Died { 0.2 } else { EYE + sway * 0.02 }), angle: g.angle, time: g.time, flash: g.flash * 10.0 }
+    draw_world(mut s, g.level, art, cam)
+    for it in g.items {
+        let tex: u64 = match it.mark { 'h' => 17, 'n' => 18, 'c' => 19, 's' => 20, 'o' => 21, 'e' => 88, 'j' => 89, 'u' => 90, 'v' => 91, 'x' => 145, 'y' => 146, 'z' => 147, _ => 22 }
+        if it.gone > 0.0 { continue }
+        draw_billboard(mut s, art, cam, Billboard { x: it.x, y: it.y, z: it.z, size: if it.mark == 'o' { 1.0 } else { 0.5 }, tex, hue: 0, glow: it.mark == 'o' || it.mark == 'k' || it.mark >= 'x' })
+    }
+    for m in g.monsters {
+        let frame: u64 = match m.mood { .Attack => 2, .Hurt => 3, .Dead => 4, .Idle => 0, .Chase => ((g.time * 5.0).to_u64() + m.kind) % 2 }
+        // The living breathe, bounce as they walk and swell as they strike.
+        let beat = g.time * (if m.raging() { 9.0 } else { 5.0 }) + m.kind.to_f64()
+        let swell = match m.mood { .Dead => 1.0, .Attack => 1.07, .Idle => 1.0 + (beat * 0.5).sin() * 0.015, _ => 1.0 + beat.sin() * 0.02 }
+        let hop = if m.mood == .Chase { (beat * 3.14159265 * 0.5).sin().abs() * 0.05 } else { 0.0 }
+        draw_billboard(mut s, art, cam, squeeze(g.level, cam, Billboard { x: m.x, y: m.y, z: m.z + hop, size: m.size(is_grand(g.stage)) * swell, tex: sprite_base(m.kind) + frame, hue: if m.raging() { RED } else { m.hue }, glow: m.mood != .Dead && (m.kind == 3 || m.hue == RED || m.raging()) }))
+    }
+    for b in g.bolts { draw_billboard(mut s, art, cam, Billboard { x: b.x, y: b.y, z: b.z - 0.2, size: 0.4, tex: if b.wheel { 148 + (b.life * 14.0).to_u64() % 2 } else if b.mine { 92 } else { 15 }, hue: 0, glow: true }) }
+    for p in g.puffs { draw_billboard(mut s, art, cam, Billboard { x: p.x, y: p.y, z: p.z, size: p.size, tex: p.tex, hue: 0, glow: true }) }
+    if g.phase != .Died {
+        let gun = g.weapon * 2 + (if g.flash > 0.0 { 1u64 } else { 0 })
+        let kick = if g.cool > 0.0 { std.num.min(g.cool * 40.0, 14.0).to_i64() } else { 0 }
+        draw_overlay(mut s, art.guns[gun], 120 + (sway * 6.0).to_i64(), 164 + (sway.abs() * 5.0).to_i64() + kick, 1)
+    }
+    if g.pain > 0.0 || g.phase == .Died { tint(mut s, 0xFFB00000, if g.phase == .Died { 110 } else { (g.pain * 200.0).to_u32() }) } else if g.gain > 0.0 { tint(mut s, 0xFF60C0A0, (g.gain * 120.0).to_u32()) }
+    g.draw_status(mut s)
+}
+
+fn label(mut s: Screen, x: i64, y: i64, text: str, color: u32, scale: u64) {
+    draw_text(mut s.px, VIEW_W, VIEW_H, x + scale.to_i64(), y + scale.to_i64(), text, 0xFF100408, scale)
+    draw_text(mut s.px, VIEW_W, VIEW_H, x, y, text, color, scale)
+}
+
+fn center(mut s: Screen, y: i64, text: str, color: u32, scale: u64) {
+    label(mut s, (VIEW_W.to_i64() - (text.len() * 6 * scale).to_i64()) / 2, y, text, color, scale)
+}
+
+fn Game.draw_status(g: Game, mut s: Screen) {
+    let bone: u32 = 0xFFE8DCC0
+    let amber: u32 = 0xFFE8A040
+    // A phial of moonwater drains as health falls.
+    fill_rect(mut s, 10, 276, 104, 14, 0xFF100408)
+    fill_rect(mut s, 12, 278, g.health.to_u64(), 10, if g.health > 30.0 { 0xFF58B8A8 } else { 0xFFC02830 })
+    label(mut s, 120, 276, "${g.health.to_u64()}", bone, 2)
+    let what = match g.weapon { 0 | 4 => "NAILS", 1 => "SHOT", 2 | 6 => "EMBERS", _ => "STORM" }
+    let ammo = "$what ${g.ammo(g.weapon)}"
+    label(mut s, 470 - (ammo.len() * 12).to_i64(), 276, ammo, amber, 2)
+    label(mut s, 10, 8, "SLAIN ${g.kills}/${g.total}", bone, 1)
+    label(mut s, 10, 18, "SECRETS ${g.secrets}/${g.hidden}", bone, 1)
+    if g.has_key { label(mut s, 440, 8, "SIGIL", 0xFF50E0D0, 1) }
+    // The keeper's health, once it has seen you.
+    for m in g.monsters {
+        if m.full == 0.0 || m.mood == .Dead || !g.boss_awake { continue }
+        center(mut s, 8, boss_name(g.stage), 0xFFFF6048, 1)
+        fill_rect(mut s, 139, 18, 202, 6, 0xFF100408)
+        fill_rect(mut s, 140, 19, (m.hp / m.full * 200.0).to_u64(), 4, 0xFFD02830)
+    }
+    for i in 0..4 { fill_rect(mut s, 238 + (if i == 0 { 0u64 } else if i == 1 { 6 } else { 3 }), 148 + (if i == 2 { 0u64 } else if i == 3 { 6 } else { 3 }), 2, 2, bone) }
+    if g.phase == .Died {
+        center(mut s, 110, "THE RAIN TAKES YOU", 0xFFFF5040, 3)
+        center(mut s, 150, "PRESS ENTER TO RISE AGAIN", bone, 1)
+    } else if g.phase == .Won {
+        center(mut s, 100, if g.stage + 1 != SECRET { if g.secret { "A HIDDEN WAY" } else { "THE WAY OPENS" } } else { "THE RAIN HAS STOPPED" }, amber, 3)
+        center(mut s, 140, "SLAIN ${g.kills} OF ${g.total}   SECRETS ${g.secrets} OF ${g.hidden}   TIME ${g.time.to_u64()}", bone, 1)
+        center(mut s, 156, if g.stage + 1 != SECRET { "PRESS ENTER TO GO DEEPER" } else { "THANK YOU FOR PLAYING. ENTER TO START AGAIN" }, bone, 1)
+    } else if g.note_time > 0.0 {
+        if g.stage == SECRET && g.note == boss_name(SECRET) {
+            fill_rect(mut s, 0, 34, VIEW_W, 47, 0xFF100408)
+            center(mut s, 40, "LAST WARNING", 0xFFFF2018, 5)
+        } else { center(mut s, 40, g.note, amber, 2) }
+    }
+}
+
+test "a gate stays barred until its bell is silent" {
+    let g = Game.start(0)
+    let gate: u64 = 6 * MAP_W + 30
+    g.x = 29.5
+    g.y = 6.5
+    g.use_door()
+    assert !g.level.cells[gate].opening
+    for i in 0..g.monsters.len() { if g.monsters[i].kind == 2 { g.monsters[i].mood = .Dead } }
+    g.use_door()
+    assert g.level.cells[gate].opening
+}
+
+test "walls stop the player and shots spend nails" {
+    let g = Game.start(0)
+    g.monsters.clear()
+    for i in 0..600 { g.step(Input { forward: 1.0, turn: 0.01, fire: true, run: true }, 0.0166) }
+    assert g.level.at(g.x, g.y).kind != .Wall
+    assert g.nails < 50
+}
+
+test "dying gives back the supplies the level began with" {
+    let g = Game.start(1)
+    g.nails = 90
+    g.shot = 12
+    g.has_horn = true
+    let n = g.next()
+    n.nails = 0
+    n.shot = 0
+    let r = n.retry()
+    assert r.stage == 2
+    assert r.nails == 90
+    assert r.shot == 12
+    assert r.has_horn
+}
+
+// The music for a level: six moods in turn, and a fiercer theme for grand keepers.
+pub fn Game.track(g: Game) -> u64 { g.stage % 6 }
+pub fn Game.boss_track(g: Game) -> u64 { if is_grand(g.stage) { 7 } else { 6 } }
+pub fn Game.boss_fight(g: Game) -> bool {
+    if !g.boss_awake { return false }
+    for m in g.monsters { if m.full > 0.0 && m.mood != .Dead { return true } }
+    false
+}
+
+test "a keeper turns red and faster near its end, and only then" {
+    let g = Game.start(4)
+    let k: u64 = 0
+    for i in 0..g.monsters.len() { if g.monsters[i].full > 0.0 { k = i } }
+    let full = g.monsters[k].full
+    g.hurt_monster(k, full * 0.5)
+    assert !g.monsters[k].raging()
+    g.sounds.clear()
+    g.hurt_monster(k, full * 0.2)
+    assert g.monsters[k].raging()
+    assert g.sounds[g.sounds.len() - 1].0 == 19
+    g.sounds.clear()
+    g.hurt_monster(k, 1.0)
+    for x in g.sounds { assert x.0 != 19 }
+    g.hurt_monster(k, full)
+    assert !g.monsters[k].raging()
+}
+
+test "the hidden level has its own red keeper" {
+    let g = Game.start(SECRET)
+    let found: u64 = 0
+    for m in g.monsters { if m.full > 0.0 {
+        assert m.hue == RED
+        found += 1
+    } }
+    assert found == 1
+    assert boss_name(SECRET) == "THE LAST WARNING"
+    assert boss_name(SECRET - 1) == "THE RAIN MOTHER"
+}

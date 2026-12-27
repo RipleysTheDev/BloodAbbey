@@ -1,0 +1,78 @@
+namespace bloodabbey
+
+// Every edge of a drawn monster is in open air, below the ceiling.
+fn inside(l: Level, cam: Camera, b: Billboard) -> bool {
+    for i in 0..9 {
+        let off = (i.to_f64() / 8.0 - 0.5) * b.size
+        let x = b.x - cam.angle.sin() * off
+        let y = b.y + cam.angle.cos() * off
+        // Brushing a corner by a thirtieth of a cell does not show.
+        let deep = true
+        for k in 0..4 {
+            let c = l.at(x + (if k % 2 == 0 { 0.03 } else { -0.03 }), y + (if k < 2 { 0.03 } else { -0.03 }))
+            if c.kind != .Wall && b.z + b.size * 0.9 <= c.ceil + 0.001 { deep = false }
+        }
+        if deep { return false }
+    }
+    b.z + b.size <= l.at(b.x, b.y).ceil + 0.001
+}
+
+fn all_inside(g: Game) -> bool {
+    for m in g.monsters { for turn in 0..8 {
+        let cam = Camera { x: g.x, y: g.y, z: 0.6, angle: turn.to_f64() * 0.7854 + 0.1, time: 0.0, flash: 0.0 }
+        let b = squeeze(g.level, cam, Billboard { x: m.x, y: m.y, z: m.z, size: m.size(is_grand(g.stage)), tex: 0, hue: 0, glow: false })
+        if !inside(g.level, cam, b) || b.size < 0.3 { return false }
+    } }
+    true
+}
+
+test "no monster pokes through a wall or a ceiling, standing or hunting, on any level" {
+    for n in 0..LEVELS {
+        let g = Game.start(n)
+        assert all_inside(g)
+        // Everything is awake and after a player who moves from room to room.
+        for i in 0..g.monsters.len() { g.monsters[i].mood = .Chase }
+        for i in 0..6 {
+            let m = g.monsters[(i * 7 + 3) % g.monsters.len()]
+            g.x = m.x
+            g.y = m.y
+            g.z = m.z
+            for k in 0..60 {
+                g.health = 100.0
+                g.step(Input { open: k % 20 == 0, forward: 0.5, turn: 0.05 }, 0.033)
+                g.sounds.clear()
+                if k % 6 == 0 { assert all_inside(g) }
+            }
+        }
+    }
+}
+
+test "keepers have room at the start and never leave their halls" {
+    for n in 0..LEVELS {
+        let g = Game.start(n)
+        for m in g.monsters { if m.full > 0.0 {
+            assert m.body(is_grand(n)) > 0.5
+            assert fits(g.level, m.x, m.y, m.z, m.body(is_grand(n)))
+            assert g.level.at(m.x, m.y).ceil - m.z >= m.size(is_grand(n))
+        } }
+    }
+}
+
+test "a giant can be shot through a doorway" {
+    let g = Game.start(2)
+    for i in 0..g.monsters.len() { if g.monsters[i].full == 0.0 { g.monsters[i].mood = .Dead } else {
+        // In the hall, straight behind the open sealed door at (28, 4).
+        g.monsters[i].x = 25.0
+        g.monsters[i].y = 4.5
+        g.monsters[i].hp = 9000.0
+    } }
+    let door: u64 = 4 * MAP_W + 28
+    g.level.cells[door].ceil = g.level.cells[door].top
+    g.x = 31.5
+    g.y = 4.5
+    g.angle = 3.14159265
+    g.shoot(g.angle, 10.0, 16)
+    let hurt = false
+    for m in g.monsters { if m.full > 0.0 && m.hp < 9000.0 { hurt = true } }
+    assert hurt
+}

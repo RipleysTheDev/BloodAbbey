@@ -4,7 +4,7 @@
 
 <p align="center">
 <b>It rains blood, the bells won't stop, and everything in the abbey wants a word with you.</b><br>
-A free retro shooter with its own engine, written entirely in <a href="https://blood-lang.org/">Blood</a>. The whole game is about 260 KB.
+A free, open-source retro shooter with its own engine, written entirely in <a href="https://blood-lang.org/">Blood</a>. The whole game is about 260 KB.
 </p>
 
 <h3 align="center"><a href="https://github.com/RipleysTheDev/BloodAbbey/releases/latest/download/BloodAbbey.zip">⬇ Download BloodAbbey</a></h3>
@@ -54,6 +54,14 @@ BloodAbbey has its own engine, written from scratch in Blood, with no game engin
 - Levels 4 and up are built by code, always the same way.
 - A software renderer draws every pixel on the processor.
 
+The whole source is in [source](source/), so you can check what it does before you run it. To build it yourself, install Blood 0.0.25 and run this in that folder:
+
+```
+blood build bloodabbey.main --opt=z --lto=full -o BloodAbbey.exe
+```
+
+`blood test --release` runs the tests.
+
 ## If it will not start
 
 - The game is not signed, so Windows may say it does not know it.
@@ -67,6 +75,6 @@ BloodAbbey is free. If you enjoy it, you can [buy me a coffee on Ko-fi](https://
 
 Copyright (c) 2026 RipleysTheDev.
 
-Free to play and to share unchanged, and you can make videos of it. Selling it, or reusing its art, music, name, engine or code, needs permission. See [LICENSE.txt](LICENSE.txt).
+BloodAbbey is open source under the [MIT licence](LICENSE.txt): use it, change it, share it, even sell it, as long as you keep the copyright notice. That covers the code, art, music and levels, and also the 1.2 download, which still has the older licence file inside.
 
-This is not an open-source licence. Parts of Blood's runtime are included under their own licences, found in [third-party](third-party/).
+Parts of Blood's runtime are included under their own licences, found in [third-party](third-party/).

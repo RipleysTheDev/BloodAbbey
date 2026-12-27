@@ -1,0 +1,224 @@
+namespace bloodabbey
+
+// Builds every level after the third from a fixed seed, so each is always the same.
+// The map is a grid of 4 by 3 sectors, 12 cells apart: an 8 by 8 room and a 4 cell gap.
+// Rooms are strung along a winding path that ends in the boss arena on the bottom row.
+
+@derive(Copy)
+struct Dice { seed: u64 }
+
+@overflow(wrap)
+fn Dice.roll(mut d: Dice, n: u64) -> u64 {
+    d.seed = d.seed * 6364136223846793005 + 1442695040888963407
+    ((d.seed >> 33) & 0xFFFFFF) % n
+}
+
+@derive(Copy)
+struct Room { x: u64, y: u64, h: f64, tex: u64, flat: u64, sky: bool }
+
+fn wall_of(episode: u64, roll: u64) -> u64 {
+    match episode * 4 + roll {
+        0 | 1 => 0,
+        2 => 2,
+        3 => 3,
+        4 | 5 => 9,
+        6 => 1,
+        7 => 0,
+        8 | 9 => 10,
+        10 => 2,
+        11 => 3,
+        12 | 13 => 11,
+        14 => 3,
+        _ => 10,
+    }
+}
+
+fn flat_of(episode: u64) -> u64 { match episode { 0 => 0, 1 => 1, 2 => 8, _ => 9 } }
+
+fn open_cell(r: Room, h: f64) -> Cell {
+    Cell { kind: .Open, floor: h, ceil: h + (if r.sky { 3.2 } else { 2.2 }), top: h + 2.2, wall: 7, floor_tex: r.flat, ceil_tex: 4, sky: r.sky, opening: false, timer: 0.0, low: h, high: h }
+}
+
+fn Level.set(mut l: Level, x: u64, y: u64, c: Cell) { l.cells[y * MAP_W + x] = c }
+
+fn Level.wall(mut l: Level, x: u64, y: u64, tex: u64) {
+    l.cells[y * MAP_W + x].kind = .Wall
+    l.cells[y * MAP_W + x].wall = tex
+}
+
+// A door of the given kind standing on floor h.
+fn door_cell(kind: CellKind, h: f64, tex: u64) -> Cell {
+    Cell { kind, floor: h, ceil: h, top: h + 1.1, wall: tex, floor_tex: 5, ceil_tex: 4, sky: false, opening: false, timer: 0.0, low: h, high: h }
+}
+
+fn lift_cell(r: Room, low: f64, high: f64) -> Cell { Cell { kind: .Lift, low, high, floor_tex: 7, wall: 12, ceil: high + 2.2, top: high + 2.2, floor: low, ..open_cell(r, low) } }
+
+// Joins two neighbouring rooms with four cells: a lift for big climbs, stairs otherwise.
+fn Level.join(mut l: Level, a: Room, b: Room, mut d: Dice, sealed: bool) {
+    let across = a.y == b.y
+    let ahead = if across { b.x > a.x } else { b.y > a.y }
+    let lane = 3 + d.roll(2)
+    let rise = b.h - a.h
+    let lift = rise.abs() > 0.7 && !sealed
+    let doored = sealed || d.roll(3) > 0
+    let near = if across { std.num.min(a.x, b.x) + 8 } else { std.num.min(a.y, b.y) + 8 }
+    for i in 0..4 {
+        let at = if ahead { near + i } else { near + 3 - i }
+        let h = if lift { if i < 2 { a.h } else { b.h } } else { a.h + rise * (i + 1).to_f64() * 0.2 }
+        let c = open_cell(Room { sky: false, ..a }, h)
+        c.ceil = std.num.max(a.h, b.h) + 2.2
+        c.top = c.ceil
+        if i == 0 && doored { c = door_cell(if sealed { .Locked } else { .Door }, h, if sealed { 6 } else { 5 }) }
+        if i == 2 && lift { c = lift_cell(a, std.num.min(a.h, b.h), std.num.max(a.h, b.h)) }
+        if across { l.set(at, a.y + lane, c) } else { l.set(a.x + lane, at, c) }
+    }
+}
+
+fn Level.furnish(mut l: Level, r: Room, style: u64) {
+    for i in 0..64 {
+        let x = i % 8
+        let y = i / 8
+        let inner = x > 1 && x < 6 && y > 1 && y < 6
+        let c = open_cell(r, r.h)
+        if style == 1 && inner {
+            c.kind = .Blood
+            c.floor = r.h - 0.15
+            c.floor_tex = 3
+        }
+        if style == 2 && inner { c.floor = r.h + 0.25 }
+        l.set(r.x + x, r.y + y, c)
+        if style == 0 && (x == 2 || x == 5) && (y == 2 || y == 5) { l.wall(r.x + x, r.y + y, 3) }
+        if style == 3 && (x == 0 || x == 7) && (y == 0 || y == 7) { l.wall(r.x + x, r.y + y, r.tex) }
+    }
+}
+
+// Puts a thing on plain floor somewhere in an area.
+fn Level.scatter(mut l: Level, mut d: Dice, mark: u8, x: u64, y: u64, w: u64, h: u64) {
+    for i in 0..30 {
+        let px = x + d.roll(w)
+        let py = y + d.roll(h)
+        if l.cells[py * MAP_W + px].kind != .Open { continue }
+        let fx = px.to_f64() + 0.5
+        let fy = py.to_f64() + 0.5
+        let free = true
+        for s in l.spawns { if s.x == fx && s.y == fy { free = false } }
+        if free {
+            l.spawns.push(Spawn { mark, x: fx, y: fy })
+            return
+        }
+    }
+}
+
+pub fn is_grand(stage: u64) -> bool { stage % 3 == 2 || stage + 2 >= LEVELS }
+
+// How far down a level counts as being. The hidden one is met early, so it plays like its neighbours.
+pub fn depth(stage: u64) -> u64 { if stage == SECRET { SECRET_FROM + 3 } else { stage } }
+
+pub fn generate(stage: u64) -> Level {
+    let deep = depth(stage)
+    let d = Dice { seed: stage * 7919 + 13 }
+    let l = Level { cells: Vec.filled<Cell>(MAP_W * MAP_H, terrain('#')), spawns: [] }
+    let episode = std.num.min(stage / 10, 3)
+    let grand = is_grand(stage)
+    let count: u64 = if grand { 8 } else { 10 }
+    let mirrored = d.roll(2) == 1
+    let rooms: Vec<Room> = []
+    for i in 0..12 {
+        let row = i / 4
+        let along = if row % 2 == 0 { i % 4 } else { 3 - i % 4 }
+        let col = if mirrored { 3 - along } else { along }
+        let before = if i == 0 { 0.0 } else { rooms[i - 1].h }
+        // The arena is level with the last room before it.
+        let h = if i == 0 || i >= count { before } else { std.num.min(d.roll(4), 2).to_f64() * 0.5 }
+        rooms.push(Room { x: 1 + col * 12, y: 1 + row * 12, h, tex: wall_of(episode, d.roll(4)), flat: if d.roll(4) == 0 { 2 } else { flat_of(episode) }, sky: d.roll(3) == 0 })
+    }
+    for r in rooms { for i in 0..144 {
+        let x = r.x + i % 12
+        let y = r.y + i / 12
+        if x + 1 < MAP_W && y + 1 < MAP_H { l.wall(x, y, r.tex) }
+    } }
+    for i in 0..count { l.furnish(rooms[i], if i == 0 { 9 } else { d.roll(5) }) }
+    for i in 1..count { l.join(rooms[i - 1], rooms[i], mut d, false) }
+    // A few shortcuts between rows make loops.
+    for i in 0..4 {
+        let j = 7 - i
+        if j > i + 1 && d.roll(2) == 0 { l.join(rooms[i], rooms[j], mut d, false) }
+    }
+    l.join(rooms[count - 1], rooms[count], mut d, true)
+    // The arena spans every sector left on the bottom row.
+    let hall = Room { sky: true, ..rooms[count] }
+    let ax = std.num.min(rooms[count].x, rooms[11].x)
+    let aw: u64 = std.num.max(rooms[count].x, rooms[11].x) + 8 - ax
+    let ay: u64 = 23
+    for y in ay..33 { for x in ax..ax + aw {
+        let c = open_cell(hall, hall.h)
+        c.ceil = hall.h + 5.0
+        c.top = c.ceil
+        l.set(x, y, c)
+        if (y == 25 || y == 30) && (x - ax) % 6 == 3 { l.wall(x, y, 3) }
+    } }
+    for x in ax..ax + aw { if x % 5 == 2 && l.cells[33 * MAP_W + x].kind == .Wall { l.wall(x, 33, 4) } }
+    // The way out, below the middle of the arena.
+    let mid = ax + aw / 2
+    l.set(mid, 33, door_cell(.Gate, hall.h, 8))
+    l.set(mid, 34, open_cell(Room { sky: false, ..hall }, hall.h))
+    l.set(mid, 35, Cell { kind: .Exit, floor_tex: 6, ..open_cell(Room { sky: false, ..hall }, hall.h) })
+    // The sigil waits on a balcony that only a lift reaches.
+    let k = 2 + d.roll(count - 3)
+    let r = rooms[k]
+    for i in 0..3 { l.set(r.x + i, r.y, if i == 2 { lift_cell(r, r.h, r.h + 1.2) } else { open_cell(r, r.h + 1.2) }) }
+    l.set(r.x + 2, r.y + 1, open_cell(r, r.h))
+    for i in 0..3 { l.cells[r.y * MAP_W + r.x + i].ceil = r.h + 3.4 }
+    l.spawns.push(Spawn { mark: 'k', x: r.x.to_f64() + 0.5, y: r.y.to_f64() + 0.5 })
+    // The hidden way: a door that looks like the wall around it.
+    if stage == SECRET_FROM {
+        let s = rooms[0]
+        l.set(s.x, s.y + 8, door_cell(.Door, s.h, s.tex))
+        l.set(s.x, s.y + 9, open_cell(s, s.h))
+        l.set(s.x, s.y + 10, Cell { kind: .Exit, floor_tex: 6, high: 9.0, ..open_cell(s, s.h) })
+    }
+    let s = rooms[0]
+    l.spawns.push(Spawn { mark: 'P', x: s.x.to_f64() + 4.5, y: s.y.to_f64() + 4.5 })
+    l.scatter(mut d, 'n', s.x, s.y, 8, 8)
+    l.scatter(mut d, 'h', s.x, s.y, 8, 8)
+    // Weapons lie early on, so a fresh start is never hopeless.
+    l.scatter(mut d, 's', s.x, s.y, 8, 8)
+    if stage >= 4 { l.scatter(mut d, 'u', rooms[1].x, rooms[1].y, 8, 8) }
+    if stage >= 8 { l.scatter(mut d, 'v', rooms[2].x, rooms[2].y, 8, 8) }
+    let supplies: [u8; 6] = b"hncnej"
+    let kinds: u64 = if deep >= 8 { 6 } else if deep >= 4 { 5 } else { 4 }
+    for i in 1..count {
+        let q = rooms[i]
+        l.scatter(mut d, 'o', q.x, q.y, 8, 8)
+        for n in 0..2 + deep / 10 {
+            let pick = d.roll(kinds)
+            l.scatter(mut d, supplies[pick], q.x, q.y, 8, 8)
+        }
+        l.scatter(mut d, 'h', q.x, q.y, 8, 8)
+    }
+    // Monsters: newer kinds are likelier, and the whole host is worth more with depth.
+    let known = std.num.min(4 + deep, 20)
+    // Each costs its toughness, so a level of brutes is not harder than its neighbours.
+    let purse = 2000.0 + deep.to_f64() * 35.0
+    let i: u64 = 0
+    while purse > 0.0 {
+        let q = rooms[1 + i % (count - 1)]
+        let n = std.num.max(d.roll(known), d.roll(known))
+        l.scatter(mut d, 200 + n.to_u8(), q.x, q.y, 8, 8)
+        purse -= 40.0 + kind_of(kind_at(n)).hp
+        i += 1
+    }
+    for i in 0..aw / 5 { for n in 0..kinds { if (i + n) % 2 == 0 { l.scatter(mut d, supplies[n], ax, ay, aw, 10) } } }
+    for i in 0..2 + deep / 8 {
+        let n = d.roll(known)
+        l.scatter(mut d, 200 + n.to_u8(), ax, ay + 4, aw, 6)
+    }
+    l.spawns.push(Spawn { mark: 'a', x: mid.to_f64() + 0.5, y: 28.5 })
+    // Three hidden rooms beside others along the way; the last holds the best find.
+    let supply: [u8; 2] = b"ce"
+    for i in 0..3 {
+        let q = rooms[if i == 2 { 5 + d.roll(count - 5) } else { 1 + i * 2 + d.roll(2) }]
+        l.hide(q.x + 8, q.y + 6, 1, 0, if i == 2 { prize(stage) } else { supply[i] })
+    }
+    l
+}

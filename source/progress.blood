@@ -1,0 +1,66 @@
+namespace bloodabbey
+
+pub const PROGRESS_SIZE: u32 = 28
+
+/// Version, level, the four kinds of ammunition, and one bit for each weapon owned.
+@repr(C) @derive(Copy)
+pub struct Progress { data: [u32; 7] }
+
+pub fn Progress.none() -> Progress { Progress { data: [1, 0, 0, 0, 0, 0, 0] } }
+
+/// What to save on reaching a level: its number and what the player brought.
+pub fn Game.progress(g: Game) -> Progress {
+    let owned: u32 = 0
+    for w in 0..7 { if g.owns(w) { owned |= 1u32 << w.to_u32() } }
+    Progress { data: [1, g.stage.to_u32(), g.nails.to_u32(), g.shot.to_u32(), g.embers.to_u32(), g.storm.to_u32(), owned] }
+}
+
+/// The level to go on from, or 0 when there is none.
+pub fn Progress.stage(p: Progress) -> u64 {
+    let stage = p.data[1].to_u64()
+    if p.data[0] == 1 && stage < LEVELS { stage } else { 0 }
+}
+
+fn Progress.has(p: Progress, w: u32) -> bool { (p.data[6] >> w) & 1 == 1 }
+
+pub fn Progress.resume(p: Progress) -> Game {
+    Game.start_with(p.stage(), Supplies {
+        nails: std.num.min(p.data[2].to_u64(), 200), shot: std.num.min(p.data[3].to_u64(), 200),
+        embers: std.num.min(p.data[4].to_u64(), 200), storm: std.num.min(p.data[5].to_u64(), 200),
+        horn: p.has(1), thurible: p.has(2), lantern: p.has(3), special: [p.has(4), p.has(5), p.has(6)],
+    })
+}
+
+test "progress comes back with the same level, weapons and ammunition" {
+    let g = Game.start(11)
+    g.nails = 77
+    g.shot = 9
+    g.embers = 4
+    g.storm = 120
+    g.has_horn = true
+    g.has_lantern = true
+    g.special = [false, true, false]
+    let n = g.next()
+    let r = n.progress().resume()
+    assert r.stage == 12 && r.nails == 77 && r.shot == 9 && r.embers == 4 && r.storm == 120
+    assert r.has_horn && !r.has_thurible && r.has_lantern
+    assert !r.special[0] && r.special[1] && !r.special[2]
+    assert r.health == 100.0
+    // A death later gives the same things back.
+    assert r.retry().nails == 77
+}
+
+test "nothing, the end of the game and damaged saves offer no level to go on from" {
+    assert Progress.none().stage() == 0
+    let g = Game.start(SECRET - 1)
+    assert g.next().progress().stage() == 0
+    let p = Progress.none()
+    p.data[1] = 4000000000
+    assert p.stage() == 0
+    p.data = [9, 5, 0, 0, 0, 0, 0]
+    assert p.stage() == 0
+    // The hidden level can be saved too.
+    let h = Game.start(SECRET_FROM)
+    h.secret = true
+    assert h.next().progress().stage() == SECRET
+}

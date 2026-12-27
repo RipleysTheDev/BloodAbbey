@@ -1,0 +1,363 @@
+namespace bloodabbey
+
+// Developer tool, not part of the game: plays like an average person, for tests and for balance.blood.
+// It turns at a limited speed, aims shakily, reacts late, dodges some bolts and fetches supplies.
+
+pub struct Bot {
+    dice: u64
+    think: f64
+    next: i64
+    way: f64
+    held: f64
+    foe: i64
+    seen: f64
+    // Seconds between the keeper waking and falling.
+    fight: f64
+    // Longest time spent in one spot without a fight.
+    idle: f64
+    worst: f64
+    px: f64
+    py: f64
+    // Opens hidden rooms and uses the special weapons found there.
+    curious: bool
+}
+
+pub fn Bot.new(seed: u64) -> Bot {
+    Bot { dice: seed * 7919 + 5, think: 0.0, next: -1, way: 1.0, held: 0.0, foe: -1, seen: 0.0, fight: 0.0, idle: 0.0, worst: 0.0, px: 0.0, py: 0.0, curious: false }
+}
+
+@overflow(wrap)
+fn Bot.roll(mut b: Bot) -> f64 {
+    b.dice = b.dice * 6364136223846793005 + 1442695040888963407
+    ((b.dice >> 40) & 0xFFFF).to_f64() / 65536.0
+}
+
+fn is_door(k: CellKind) -> bool { k == .Door || k == .Locked || k == .Gate }
+
+fn keeper_lives(g: Game) -> bool {
+    for m in g.monsters { if m.full > 0.0 && m.mood != .Dead { return true } }
+    false
+}
+
+fn cell_of(x: f64, y: f64) -> u64 { y.to_u64() * MAP_W + x.to_u64() }
+
+// Whether the player can go from cell a to its neighbour b, given time for doors and lifts.
+fn walkable(g: Game, a: u64, b: u64) -> bool {
+    let p = g.level.cells[a]
+    let q = g.level.cells[b]
+    if q.kind == .Wall || (q.kind == .Locked && !q.opening && !g.has_key) || (q.kind == .Gate && !q.opening && keeper_lives(g)) { return false }
+    let from = if p.kind == .Lift { p.high } else { p.floor }
+    let to = if q.kind == .Lift { q.low } else { q.floor }
+    to - from <= STEP
+}
+
+struct Paths { far: Vec<u64>, from: Vec<u64> }
+
+const NOWHERE: u64 = 1000000
+
+// Steps to every cell. Without `wade` it keeps out of the blood, without `seals` behind sealed doors,
+// and only the curious go into hidden rooms.
+fn explore(g: Game, wade: bool, seals: bool, curious: bool) -> Paths {
+    let far: Vec<u64> = Vec.filled<u64>(MAP_W * MAP_H, NOWHERE)
+    let from: Vec<u64> = Vec.filled<u64>(MAP_W * MAP_H, 0)
+    let start = cell_of(g.x, g.y)
+    let queue: Vec<u64> = [start]
+    far[start] = 0
+    from[start] = start
+    let head: u64 = 0
+    while head < queue.len() {
+        let a = queue[head]
+        head += 1
+        // An exit is an end, never a way through.
+        if g.level.cells[a].kind == .Exit { continue }
+        for d in 0..4 {
+            let b = if d == 0 { a + 1 } else if d == 1 { a - 1 } else if d == 2 { a + MAP_W } else { a - MAP_W }
+            if far[b] < NOWHERE || !walkable(g, a, b) { continue }
+            let c = g.level.cells[b]
+            if (c.kind == .Blood && !wade) || (c.kind == .Locked && !c.opening && !seals) || (c.kind == .Open && c.high == 7.0 && !curious) { continue }
+            far[b] = far[a] + 1
+            from[b] = a
+            queue.push(b)
+        }
+    }
+    Paths { far, from }
+}
+
+fn Paths.step(p: Paths, start: u64, goal: u64) -> i64 {
+    let c = goal
+    while c != start && p.from[c] != start { c = p.from[c] }
+    c.to_i64()
+}
+
+// Nearest thing with a mark that is there now, within reach.
+fn item_near(g: Game, p: Paths, mark: u8, reach: u64) -> i64 {
+    if reach == 0 { return -1 }
+    let best = reach + 1
+    let at: i64 = -1
+    for it in g.items {
+        let c = cell_of(it.x, it.y)
+        if it.mark == mark && it.gone <= 0.0 && p.far[c] < best {
+            best = p.far[c]
+            at = c.to_i64()
+        }
+    }
+    at
+}
+
+fn foe_near(g: Game, p: Paths, keeper: bool) -> i64 {
+    let best = NOWHERE
+    let at: i64 = -1
+    for m in g.monsters {
+        let c = cell_of(m.x, m.y)
+        if m.mood != .Dead && (m.full > 0.0) == keeper && p.far[c] < best {
+            best = p.far[c]
+            at = c.to_i64()
+        }
+    }
+    at
+}
+
+// Damage left in the bag.
+fn punch(g: Game) -> f64 {
+    let n = g.nails.to_f64() * 13.5
+    if g.has_horn { n += g.shot.to_f64() * 100.0 }
+    if g.has_thurible { n += g.embers.to_f64() * 150.0 }
+    if g.has_lantern { n += g.storm.to_f64() * 15.0 }
+    n
+}
+
+// The cell the bot wants to be in, or -1.
+fn goal(g: Game, p: Paths, q: Paths, calm: bool, hidden: bool) -> i64 {
+    let marks: [u8; 4] = b"ncej"
+    let c = item_near(g, p, 'h', if g.health < 45.0 { 60 } else if g.health < 76.0 && calm { 14 } else { 0 })
+    if c >= 0 { return c }
+    let strength = punch(g)
+    for i in 0..4 {
+        let have = g.ammo(i)
+        let low = match i { 0 => have < 120, 1 => have < 24, 2 => have < 12, _ => have < 150 }
+        if !g.owns(i) || !low { continue }
+        c = item_near(g, p, marks[i], if strength < 700.0 { 60 } else if calm { 7 } else { 0 })
+        if c >= 0 { return c }
+    }
+    if calm {
+        if !g.has_horn { c = item_near(g, p, 's', 200) }
+        if c < 0 && !g.has_thurible { c = item_near(g, p, 'u', 200) }
+        if c < 0 && !g.has_lantern { c = item_near(g, p, 'v', 200) }
+        if c >= 0 { return c }
+        // Unknown rooms are out of reach unless it is curious.
+        let best = NOWHERE
+        for i in 0..g.level.cells.len() { if g.level.cells[i].kind == .Open && g.level.cells[i].high == 7.0 && p.far[i] < best {
+            best = p.far[i]
+            c = i.to_i64()
+        } }
+        if c >= 0 { return c }
+    }
+    c = foe_near(g, p, false)
+    if c < 0 && !g.has_key { c = item_near(g, p, 'k', NOWHERE) }
+    if c >= 0 { return c }
+    if hidden { for i in 0..g.level.cells.len() { if g.level.cells[i].kind == .Exit && g.level.cells[i].high > 8.0 { return i.to_i64() } } }
+    // Stock up before the seal is broken.
+    let sealed = false
+    for d in g.level.cells { if d.kind == .Locked && !d.opening { sealed = true } }
+    if sealed && g.has_key {
+        if g.health < 80.0 { c = item_near(g, p, 'h', NOWHERE) }
+        for i in 0..4 { if c < 0 && strength < 2500.0 && g.owns(i) { c = item_near(g, p, marks[i], NOWHERE) } }
+        if c >= 0 { return c }
+        if g.health < 60.0 { return -1 }
+    }
+    c = foe_near(g, q, true)
+    if c < 0 { c = foe_near(g, q, false) }
+    if c >= 0 { return c }
+    for i in 0..g.level.cells.len() { if g.level.cells[i].kind == .Exit && g.level.cells[i].high < 8.0 && q.far[i] < NOWHERE { return i.to_i64() } }
+    -1
+}
+
+fn Bot.plan(mut b: Bot, g: Game, calm: bool, hidden: bool) {
+    let start = cell_of(g.x, g.y)
+    b.next = -1
+    for wade in 0..2 {
+        let p = explore(g, wade == 1, false, b.curious)
+        let q = explore(g, wade == 1, true, b.curious)
+        let c = goal(g, p, q, calm, hidden)
+        if c < 0 { continue }
+        let at = c.to_u64()
+        if p.far[at] < NOWHERE {
+            b.next = p.step(start, at)
+            return
+        }
+        if q.far[at] < NOWHERE {
+            b.next = q.step(start, at)
+            return
+        }
+    }
+}
+
+fn turn_to(from: f64, want: f64, most: f64) -> f64 {
+    let d = want - from
+    d = d - (d / 6.283185307 + 0.5).floor() * 6.283185307
+    std.num.clamp(d, 0.0 - most, most)
+}
+
+// Whether a fighter would step here: plain floor, no ledge.
+fn footing(g: Game, x: f64, y: f64) -> bool {
+    let c = g.level.at(x, y)
+    (c.kind == .Open || (is_door(c.kind) && c.ceil - g.z > 0.9)) && (c.floor - g.z).abs() < 0.3
+}
+
+fn best_weapon(g: Game, m: Monster, dist: f64, curious: bool) -> u64 {
+    if curious {
+        // Special weapons are for crowds: close, in a row, or a keeper's hall.
+        let near: u64 = 0
+        let row: u64 = 0
+        for o in g.monsters {
+            let ox = o.x - g.x
+            let oy = o.y - g.y
+            if o.mood == .Dead || ox * ox + oy * oy > 100.0 { continue }
+            if ox * ox + oy * oy < 16.0 { near += 1 }
+            if ox * g.angle.cos() + oy * g.angle.sin() > 0.0 && (ox * g.angle.sin() - oy * g.angle.cos()).abs() < 0.5 { row += 1 }
+        }
+        let air: u64 = 0
+        for o in g.bolts { if !o.mine && (o.x - g.x).abs() < 3.0 && (o.y - g.y).abs() < 3.0 { air += 1 } }
+        if g.owns(6) && g.embers >= cost(6) && (near > 2 || air > 4) { return 6 }
+        if g.owns(5) && g.storm >= cost(5) && row > 1 { return 5 }
+        if g.owns(4) && g.nails >= cost(4) && (near > 1 || m.full > 0.0) && dist < 8.0 { return 4 }
+    }
+    let tough = m.full > 0.0 || m.hp > 110.0
+    if tough && g.has_thurible && g.embers > 0 && dist > 2.6 && dist < 9.0 { return 2 }
+    if tough && g.has_lantern && g.storm > 0 { return 3 }
+    if g.has_horn && g.shot > 0 && dist < 6.0 { return 1 }
+    if g.nails > 0 { return 0 }
+    if g.has_lantern && g.storm > 0 { return 3 }
+    if g.has_horn && g.shot > 0 { return 1 }
+    if g.has_thurible && g.embers > 0 && dist > 2.0 { 2 } else { 0 }
+}
+
+pub fn Bot.input(mut b: Bot, g: Game, dt: f64, hidden: bool) -> Input {
+    let inp = Input { run: true }
+    let best = 13.0
+    let foe: i64 = -1
+    for i in 0..g.monsters.len() {
+        let m = g.monsters[i]
+        if m.mood == .Dead { continue }
+        let d = ((m.x - g.x) * (m.x - g.x) + (m.y - g.y) * (m.y - g.y)).sqrt()
+        if d > 13.0 { continue }
+        // The keeper matters more than its helpers unless they are close.
+        if m.full > 0.0 { d = d * 0.6 }
+        // It sticks to a target rather than dither between two.
+        if i.to_i64() == b.foe { d = d * 0.7 }
+        if d < best && g.sees(m.x, m.y, m.z + 0.6) {
+            best = d
+            foe = i.to_i64()
+        }
+    }
+    b.seen = if foe >= 0 && foe == b.foe { b.seen + dt } else { std.num.min(b.seen, 0.12) }
+    b.foe = foe
+    if foe < 0 { b.seen = 0.0 }
+    let armed = foe >= 0 && punch(g) > 0.0
+    b.think -= dt
+    if b.think <= 0.0 {
+        b.think = 0.12
+        b.plan(g, foe < 0, hidden)
+    }
+    // Where to go.
+    let mx = 0.0
+    let my = 0.0
+    // From afar it keeps walking while it shoots, and it jumps down to what hides under a ledge.
+    let below = foe >= 0 && best < 2.0 && g.z - g.monsters[foe.to_u64()].z > 0.5
+    let travel = !armed || best > 9.0 || below || g.health < 45.0 || punch(g) < 700.0
+    if travel && b.next >= 0 {
+        let n = b.next.to_u64()
+        let c = g.level.cells[n]
+        let here = g.level.at(g.x, g.y)
+        let tx = (n % MAP_W).to_f64() + 0.5
+        let ty = (n / MAP_W).to_f64() + 0.5
+        // Too high: a lift that has gone up, or the lift underfoot not there yet. Wait in the middle.
+        if c.floor - g.z > STEP && (c.kind == .Lift || here.kind == .Lift) {
+            tx = g.x.floor() + 0.5
+            ty = g.y.floor() + 0.5
+        }
+        mx = tx - g.x
+        my = ty - g.y
+        inp.open = foe < 0 && is_door(c.kind) && !c.opening
+    }
+    if armed && (!travel || b.next < 0) {
+        let m = g.monsters[foe.to_u64()]
+        let k = kind_of(m.kind)
+        let dx = m.x - g.x
+        let dy = m.y - g.y
+        let dist = std.num.max((dx * dx + dy * dy).sqrt(), 0.1)
+        b.held -= dt
+        if b.held <= 0.0 {
+            b.held = 0.25 + b.roll() * 0.15
+            if b.roll() < 0.12 { b.way = 0.0 - b.way }
+            for o in g.bolts {
+                if o.mine { continue }
+                let ox = g.x - o.x
+                let oy = g.y - o.y
+                let v = std.num.max((o.vx * o.vx + o.vy * o.vy).sqrt(), 0.1)
+                let along = (ox * o.vx + oy * o.vy) / v
+                let off = (ox * o.vy - oy * o.vx) / v
+                if along < 0.0 || along > 3.2 || off.abs() > 0.5 { continue }
+                // Two times in three it steps out of the line on the nearer side.
+                if b.roll() < 0.66 {
+                    let s = if off >= 0.0 { 1.0 } else { -1.0 }
+                    let px = o.vy / v * s
+                    let py = 0.0 - o.vx / v * s
+                    b.way = if px * (0.0 - dy) + py * dx >= 0.0 { 1.0 } else { -1.0 }
+                }
+                break
+            }
+        }
+        let ideal = if k.shots == 0 { 5.0 } else if m.full > 0.0 { 6.0 } else { 4.5 }
+        let push = if dist > ideal + 1.5 { 0.6 } else if dist < ideal - 1.5 { -0.8 } else { 0.0 }
+        for i in 0..4 {
+            let w = if i % 2 == 0 { b.way } else { 0.0 - b.way }
+            let f = if i < 2 { push } else { 0.0 - push }
+            let vx = (dx * f - dy * w) / dist
+            let vy = (dy * f + dx * w) / dist
+            let len = std.num.max((vx * vx + vy * vy).sqrt(), 0.1)
+            if footing(g, g.x + vx / len * 0.6, g.y + vy / len * 0.6) {
+                mx = vx
+                my = vy
+                b.way = w
+                break
+            }
+        }
+    }
+    let len = std.num.max((mx * mx + my * my).sqrt(), 0.08)
+    // Where to look.
+    let want = if mx.abs() + my.abs() > 0.02 { my.atan2(mx) } else { g.angle }
+    if armed {
+        let m = g.monsters[foe.to_u64()]
+        let dist = ((m.x - g.x) * (m.x - g.x) + (m.y - g.y) * (m.y - g.y)).sqrt()
+        want = (m.y - g.y).atan2(m.x - g.x) + (g.time * 1.7 + b.fight).sin() * 0.05 + (g.time * 4.3).sin() * 0.04
+        let w = best_weapon(g, m, dist, b.curious)
+        if w != g.weapon { inp.weapon = w + 1 }
+        inp.fire = b.seen > 0.25 && turn_to(g.angle, want, 9.0).abs() < 0.12
+    }
+    inp.turn = turn_to(g.angle, want, 5.0 * dt)
+    let a = g.angle + inp.turn
+    // Slow down close to the mark instead of running past it.
+    let v = std.num.min(1.0, len * 5.0) / len
+    inp.forward = (mx * a.cos() + my * a.sin()) * v
+    inp.strafe = (my * a.cos() - mx * a.sin()) * v
+    // Bookkeeping.
+    if g.boss_awake && keeper_lives(g) { b.fight += dt }
+    if (g.x - b.px).abs() > 0.7 || (g.y - b.py).abs() > 0.7 || armed {
+        b.px = g.x
+        b.py = g.y
+        b.idle = 0.0
+    } else { b.idle += dt }
+    b.worst = std.num.max(b.worst, b.idle)
+    inp
+}
+
+// Plays until the level is won or lost, or the clock runs out.
+pub fn play_level(mut g: Game, mut b: Bot, immortal: bool, hidden: bool, limit: f64, dt: f64) {
+    while g.phase == .Playing && g.time < limit {
+        if immortal { g.health = 100.0 }
+        let inp = b.input(g, dt, hidden)
+        g.step(inp, dt)
+        g.sounds.clear()
+    }
+}

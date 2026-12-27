@@ -1,0 +1,288 @@
+namespace bloodabbey
+
+pub const VIEW_W: u64 = 480
+pub const VIEW_H: u64 = 300
+const FOCAL: f64 = 270.0
+
+pub struct Screen { px: Vec<u32>, depth: Vec<f32> }
+
+pub struct Camera { x: f64, y: f64, z: f64, angle: f64, time: f64, flash: f64 }
+
+pub struct Billboard { x: f64, y: f64, z: f64, size: f64, tex: u64, hue: u32, glow: bool }
+
+pub fn Screen.new() -> Screen {
+    Screen { px: Vec.filled<u32>(VIEW_W * VIEW_H, 0), depth: Vec.filled<f32>(VIEW_W * VIEW_H, 0.0) }
+}
+
+// Scales a colour by k/256.
+@inline
+fn lamp_scale(c: u32, k: u32) -> u32 {
+    let r = ((c >> 16) & 255) * k >> 8
+    let g = ((c >> 8) & 255) * k >> 8
+    let b = (c & 255) * k >> 8
+    0xFF000000 | (r << 16) | (g << 8) | b
+}
+
+@inline
+fn light_at(d: f64, flash: f64) -> u32 {
+    let k = 300.0 / (1.0 + d * 0.22 + d * d * 0.012) + flash * 120.0 / (1.0 + d)
+    if k > 256.0 { 256 } else { k.to_u32() }
+}
+
+@inline
+fn wrap64(v: f64) -> u64 { (((v - v.floor()) * 64.0).to_u64()) & 63 }
+
+fn sky_pixel(angle: f64, row: u64, time: f64) -> u32 {
+    // Bruised red clouds with streaks of rain.
+    let t = row.to_f64() / VIEW_H.to_f64()
+    let cloud = (angle * 5.0 + time * 0.05).sin() * 0.5 + (angle * 13.0 - time * 0.09 + t * 9.0).sin() * 0.3 + (t * 21.0 + angle * 3.0).sin() * 0.2
+    let r = 62.0 + t * 90.0 + cloud * 26.0
+    let g = 14.0 + t * 24.0 + cloud * 8.0
+    let b = 24.0 + t * 20.0 + cloud * 8.0
+    let lane = (angle * 90.0).floor()
+    let fall = lane * 0.618 + t * 2.2 - time * 2.6
+    let boost = if fall - fall.floor() < 0.07 { 40.0 } else { 0.0 }
+    0xFF000000 | ((r + boost).to_u32() << 16) | ((g + boost * 0.3).to_u32() << 8) | (b + boost * 0.3).to_u32()
+}
+
+// Clamps a projected row to the open part of the column.
+@inline
+fn row_of(v: f64, lo: i64, hi: i64) -> i64 {
+    if v < lo.to_f64() { return lo }
+    if v > hi.to_f64() { return hi }
+    v.to_i64()
+}
+
+fn wall_strip(mut s: Screen, img: Image, col: u64, y0: i64, y1: i64, u: u64, d: f64, cam: Camera, dim: u32, anchor: f64) {
+    let light = light_at(d, cam.flash) * dim >> 8
+    let mid = VIEW_H.to_f64() * 0.5
+    let step = d / FOCAL
+    let z = cam.z - (y0.to_f64() + 0.5 - mid) * step
+    let at = y0.to_u64() * VIEW_W + col
+    let df = d.to_f32()
+    for y in y0..y1 {
+        let v = wrap64(anchor - z)
+        s.px[at] = lamp_scale(img.px[v * 64 + u], light)
+        s.depth[at] = df
+        z -= step
+        at += VIEW_W
+    }
+}
+
+pub fn draw_world(mut s: Screen, l: Level, art: Art, cam: Camera) {
+    let mid = VIEW_H.to_f64() * 0.5
+    let dx = cam.angle.cos()
+    let dy = cam.angle.sin()
+    for col in 0..VIEW_W {
+        let side = (col.to_f64() + 0.5 - VIEW_W.to_f64() * 0.5) / FOCAL
+        let rx = dx - dy * side
+        let ry = dy + dx * side
+        let ray_angle = cam.angle + side.atan()
+        let cx = cam.x.floor().to_i64()
+        let cy = cam.y.floor().to_i64()
+        let sx: i64 = if rx < 0.0 { -1 } else { 1 }
+        let sy: i64 = if ry < 0.0 { -1 } else { 1 }
+        let ddx = if rx == 0.0 { 1.0e9 } else { (1.0 / rx).abs() }
+        let ddy = if ry == 0.0 { 1.0e9 } else { (1.0 / ry).abs() }
+        let tx = if rx < 0.0 { (cam.x - cx.to_f64()) * ddx } else { (cx.to_f64() + 1.0 - cam.x) * ddx }
+        let ty = if ry < 0.0 { (cam.y - cy.to_f64()) * ddy } else { (cy.to_f64() + 1.0 - cam.y) * ddy }
+        // Rows [top, bot) of this column are still empty.
+        let top: i64 = 0
+        let bot: i64 = VIEW_H.to_i64()
+        let cur = l.at(cam.x, cam.y)
+        while top < bot {
+            let xside = tx < ty
+            let d = if xside { tx } else { ty }
+            if xside {
+                tx += ddx
+                cx += sx
+            } else {
+                ty += ddy
+                cy += sy
+            }
+            d = std.num.max(d, 0.02)
+            let next = l.at(cx.to_f64(), cy.to_f64())
+            let scale = FOCAL / d
+            // Floor of the current cell, nearer than the edge.
+            let fy = row_of(mid + (cam.z - cur.floor) * scale, top, bot)
+            for y in fy..bot {
+                let below = y.to_f64() + 0.5 - mid
+                let fd = if below > 0.01 { (cam.z - cur.floor) * FOCAL / below } else { d }
+                let u = wrap64(cam.x + rx * fd)
+                let v = wrap64(cam.y + ry * fd)
+                let at = y.to_u64() * VIEW_W + col
+                let k = if cur.kind == .Exit { 256u32 } else { light_at(fd, cam.flash) }
+                s.px[at] = lamp_scale(art.flats[cur.floor_tex].px[v * 64 + u], k)
+                s.depth[at] = fd.to_f32()
+            }
+            bot = fy
+            // Ceiling or sky.
+            let cyr = row_of(mid - (cur.ceil - cam.z) * scale, top, bot)
+            for y in top..cyr {
+                let at = y.to_u64() * VIEW_W + col
+                if cur.sky {
+                    s.px[at] = sky_pixel(ray_angle, y.to_u64(), cam.time)
+                    s.depth[at] = 1.0e6
+                } else {
+                    let above = mid - y.to_f64() - 0.5
+                    let fd = if above > 0.01 { (cur.ceil - cam.z) * FOCAL / above } else { d }
+                    let u = wrap64(cam.x + rx * fd)
+                    let v = wrap64(cam.y + ry * fd)
+                    s.px[at] = lamp_scale(art.flats[cur.ceil_tex].px[v * 64 + u], light_at(fd, cam.flash))
+                    s.depth[at] = fd.to_f32()
+                }
+            }
+            top = cyr
+            let hit = if xside { cam.y + ry * d } else { cam.x + rx * d }
+            let u = wrap64(hit)
+            let dim: u32 = if xside { 256 } else { 200 }
+            if next.kind == .Wall {
+                let glow: u32 = if next.wall == 4 { 256 } else { dim }
+                wall_strip(mut s, art.walls[next.wall], col, top, bot, u, d, cam, glow, cur.floor + 1.0)
+                break
+            }
+            if next.floor > cur.floor {
+                let e = row_of(mid + (cam.z - next.floor) * scale, top, bot)
+                wall_strip(mut s, art.walls[if next.kind == .Lift { 12u64 } else { 7 }], col, e, bot, u, d, cam, dim, next.floor)
+                bot = e
+            }
+            if next.ceil < cur.ceil {
+                let e = row_of(mid - (next.ceil - cam.z) * scale, top, bot)
+                let door = next.kind == .Door || next.kind == .Locked || next.kind == .Gate
+                // A hidden door wears the wall around it, but its pattern is a little out of line.
+                let hidden = door && next.wall != 5 && next.wall != 6 && next.wall != 8
+                // Above the frame it is plain masonry; below, the moving door.
+                let frame = if door { row_of(mid - (next.top - cam.z) * scale, top, e) } else { e }
+                wall_strip(mut s, art.walls[if door && !hidden { 0 } else { next.wall }], col, top, frame, u, d, cam, dim, if hidden { cur.floor + 1.0 } else { next.top })
+                if door { wall_strip(mut s, art.walls[next.wall], col, frame, e, if hidden { (u + 20) % 64 } else { u }, d, cam, dim, next.ceil + 1.0) }
+                top = e
+            }
+            cur = next
+        }
+    }
+}
+
+// The colouring of rage: all but the brightest colours become shades of red.
+pub const RED: u32 = 6
+
+// Shuffles the colour channels, which gives every boss body six colourings.
+@inline
+fn recolor(c: u32, hue: u32) -> u32 {
+    if hue == 0 { return c }
+    let r = (c >> 16) & 255
+    let g = (c >> 8) & 255
+    let b = c & 255
+    match hue {
+        1 => (r << 16) | (b << 8) | g,
+        2 => (g << 16) | (r << 8) | b,
+        3 => (r << 16) | (r << 7) | b,
+        4 => (b << 16) | (g << 8) | r,
+        RED => {
+            // Eyes, flames and the brightest glints keep burning.
+            if r > 240 && g > 150 { return c }
+            let l = std.num.max(r, std.num.max(g, b))
+            (std.num.min(l * 3 / 4 + l * l / 330 + 34, 255) << 16) | (l * l / 1000 << 8) | l * l / 1000
+        }
+        _ => (g << 16) | (b << 8) | r,
+    }
+}
+
+// Fits a monster into the space around it: it ducks under a low ceiling and leans away from walls.
+pub fn squeeze(l: Level, cam: Camera, b: Billboard) -> Billboard {
+    let r = b
+    r.size = std.num.min(b.size, l.at(b.x, b.y).ceil - b.z)
+    let ex = 0.0 - cam.angle.sin()
+    let ey = cam.angle.cos()
+    let head = b.z + r.size * 0.9
+    // The ray can overshoot by one step.
+    let right = std.num.max(ray(l, b.x, b.y, head, ex, ey, 0.0, r.size + 0.04) - 0.04, 0.0)
+    let left = std.num.max(ray(l, b.x, b.y, head, 0.0 - ex, 0.0 - ey, 0.0, r.size + 0.04) - 0.04, 0.0)
+    let half = r.size * 0.5
+    let lean = if left + right < r.size { (right - left) * 0.5 } else if left < half { half - left } else if right < half { right - half } else { 0.0 }
+    r.size = std.num.min(r.size, left + right)
+    r.x += ex * lean
+    r.y += ey * lean
+    r
+}
+
+pub fn draw_billboard(mut s: Screen, art: Art, cam: Camera, b: Billboard) {
+    let ox = b.x - cam.x
+    let oy = b.y - cam.y
+    let c = cam.angle.cos()
+    let n = cam.angle.sin()
+    let d = ox * c + oy * n
+    if d < 0.15 { return }
+    let side = oy * c - ox * n
+    let scale = FOCAL / d
+    let size = b.size * scale
+    let left = VIEW_W.to_f64() * 0.5 + side * scale - size * 0.5
+    let base = VIEW_H.to_f64() * 0.5 + (cam.z - b.z) * scale
+    let up = base - size
+    if left + size < 0.0 || left >= VIEW_W.to_f64() || base < 0.0 || up >= VIEW_H.to_f64() { return }
+    let x0 = row_of(left, 0, VIEW_W.to_i64())
+    let x1 = row_of(left + size, 0, VIEW_W.to_i64())
+    let y0 = row_of(up, 0, VIEW_H.to_i64())
+    let y1 = row_of(base, 0, VIEW_H.to_i64())
+    let light: u32 = if b.glow { 256 } else { light_at(d, cam.flash) }
+    let img = art.sprites[b.tex]
+    let w = img.w
+    let inv = w.to_f64() / size
+    // Far away, four pixels are averaged so that fine detail does not flicker.
+    let far = inv > 1.4
+    let df = d.to_f32()
+    for y in y0..y1 {
+        let v = std.num.min(((y.to_f64() + 0.5 - up) * inv).to_u64(), w - 1)
+        for x in x0..x1 {
+            let at = y.to_u64() * VIEW_W + x.to_u64()
+            if s.depth[at] < df { continue }
+            let u = std.num.min(((x.to_f64() + 0.5 - left) * inv).to_u64(), w - 1)
+            let p = if far { soften(img, u, v) } else { img.px[v * w + u] }
+            if p >> 24 != 0 { s.px[at] = lamp_scale(recolor(p, b.hue), light) }
+        }
+    }
+}
+
+// The average of the solid pixels in a square of four, or nothing when most of it is empty.
+@inline
+fn soften(img: Image, u: u64, v: u64) -> u32 {
+    let at = (v & 0xFFFFFFFFFFFFFFFE) * img.w + (u & 0xFFFFFFFFFFFFFFFE)
+    let n: u32 = 0
+    let rb: u32 = 0
+    let g: u32 = 0
+    for k in 0..4 {
+        let p = img.px[at + k % 2 + k / 2 * img.w]
+        if p >> 24 != 0 {
+            n += 1
+            rb += p & 0xFF00FF
+            g += (p >> 8) & 255
+        }
+    }
+    if n < 2 { return 0 }
+    0xFF000000 | (((rb >> 16) / n) << 16) | ((g / n) << 8) | ((rb & 0xFFFF) / n)
+}
+
+// Draws an overlay image, enlarged, without lighting.
+pub fn draw_overlay(mut s: Screen, img: Image, x: i64, y: i64, scale: i64) {
+    for iy in 0..img.h.to_i64() * scale {
+        let py = y + iy
+        if py < 0 || py >= VIEW_H.to_i64() { continue }
+        for ix in 0..img.w.to_i64() * scale {
+            let px = x + ix
+            if px < 0 || px >= VIEW_W.to_i64() { continue }
+            let p = img.px[(iy / scale).to_u64() * img.w + (ix / scale).to_u64()]
+            if p >> 24 != 0 { s.px[py.to_u64() * VIEW_W + px.to_u64()] = p }
+        }
+    }
+}
+
+pub fn fill_rect(mut s: Screen, x: u64, y: u64, w: u64, h: u64, color: u32) {
+    for py in y..std.num.min(y + h, VIEW_H) {
+        for px in x..std.num.min(x + w, VIEW_W) { s.px[py * VIEW_W + px] = color }
+    }
+}
+
+// Blends the whole view towards a colour, for damage and pickups.
+pub fn tint(mut s: Screen, color: u32, k: u32) {
+    let add = lamp_scale(color, k)
+    for i in 0..s.px.len() { s.px[i] = 0xFF000000 | ((lamp_scale(s.px[i], 256 - k) & 0xFFFFFF) + (add & 0xFFFFFF)) }
+}

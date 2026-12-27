@@ -1,0 +1,90 @@
+namespace bloodabbey
+
+// Direct Windows calls. The window uses DefWindowProc, so no callbacks are needed.
+@repr(C) @derive(Copy)
+pub struct WndClass {
+    style: u32
+    pad: u32
+    wndproc: u64
+    cls_extra: i32
+    wnd_extra: i32
+    instance: u64
+    icon: u64
+    cursor: u64
+    brush: u64
+    menu: u64
+    name: u64
+}
+
+@repr(C) @derive(Copy)
+pub struct Rect { left: i32, top: i32, right: i32, bottom: i32 }
+
+@repr(C) @derive(Copy)
+pub struct Point { x: i32, y: i32 }
+
+@repr(C) @derive(Copy)
+pub struct Msg { hwnd: u64, message: u32, pad: u32, wparam: u64, lparam: i64, time: u32, x: i32, y: i32, extra: u32 }
+
+@repr(C) @derive(Copy)
+pub struct BitmapInfo {
+    size: u32
+    width: i32
+    height: i32
+    planes: u16
+    bits: u16
+    compression: u32
+    image_size: u32
+    xppm: i32
+    yppm: i32
+    used: u32
+    important: u32
+    colors: u32
+}
+
+@repr(C) @derive(Copy)
+pub struct WaveFormat { tag: u16, channels: u16, rate: u32, bytes_per_second: u32, block: u16, bits: u16, extra: u32 }
+
+@repr(C) @derive(Copy)
+pub struct WaveHeader { data: u64, length: u32, recorded: u32, user: u64, flags: u32, loops: u32, next: u64, reserved: u64 }
+
+pub extern service Win {
+    fn register_class(c: WndClass) -> u16 = "RegisterClassA";
+    fn create_window(ex: u32, class: std.ffi.CStr, title: std.ffi.CStr, style: u32, x: i32, y: i32, w: i32, h: i32, parent: u64, menu: u64, inst: u64, param: u64) -> u64 = "CreateWindowExA";
+    fn get_module(name: std.ffi.CStr) -> u64 = "GetModuleHandleA";
+    fn proc_address(lib: u64, name: std.ffi.CStr) -> u64 = "GetProcAddress";
+    fn load_cursor(inst: u64, id: u64) -> u64 = "LoadCursorA";
+    fn peek(mut m: Msg, hwnd: u64, lo: u32, hi: u32, remove: u32) -> i32 = "PeekMessageA";
+    fn translate(m: Msg) -> i32 = "TranslateMessage";
+    fn dispatch(m: Msg) -> i64 = "DispatchMessageA";
+    fn is_window(hwnd: u64) -> i32 = "IsWindow";
+    fn destroy(hwnd: u64) -> i32 = "DestroyWindow";
+    fn get_dc(hwnd: u64) -> u64 = "GetDC";
+    fn release_dc(hwnd: u64, dc: u64) -> i32 = "ReleaseDC";
+    fn client_rect(hwnd: u64, mut r: Rect) -> i32 = "GetClientRect";
+    fn client_to_screen(hwnd: u64, mut p: Point) -> i32 = "ClientToScreen";
+    fn blit(dc: u64, x: i32, y: i32, w: i32, h: i32, sx: i32, sy: i32, sw: i32, sh: i32, @ptr bits: [u32], info: BitmapInfo, usage: u32, rop: u32) -> i32 = "StretchDIBits";
+    fn fill(dc: u64, x: i32, y: i32, w: i32, h: i32, rop: u32) -> i32 = "PatBlt";
+    fn stretch_mode(dc: u64, mode: i32) -> i32 = "SetStretchBltMode";
+    fn key_state(vk: i32) -> i16 = "GetAsyncKeyState";
+    fn foreground() -> u64 = "GetForegroundWindow";
+    fn cursor_pos(mut p: Point) -> i32 = "GetCursorPos";
+    fn set_cursor_pos(x: i32, y: i32) -> i32 = "SetCursorPos";
+    fn show_cursor(show: i32) -> i32 = "ShowCursor";
+    fn dpi_aware() -> i32 = "SetProcessDPIAware";
+    fn set_style(hwnd: u64, index: i32, style: i64) -> i64 = "SetWindowLongPtrA";
+    fn place(hwnd: u64, after: u64, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32 = "SetWindowPos";
+    fn metric(index: i32) -> i32 = "GetSystemMetrics";
+    fn read_setting(root: u64, key: std.ffi.CStr, name: std.ffi.CStr, flags: u32, kind: u64, mut data: Settings, mut size: u32) -> i32 = "RegGetValueA";
+    fn write_setting(root: u64, key: std.ffi.CStr, name: std.ffi.CStr, kind: u32, data: Settings, size: u32) -> i32 = "RegSetKeyValueA";
+    fn read_progress(root: u64, key: std.ffi.CStr, name: std.ffi.CStr, flags: u32, kind: u64, mut data: Progress, mut size: u32) -> i32 = "RegGetValueA";
+    fn write_progress(root: u64, key: std.ffi.CStr, name: std.ffi.CStr, kind: u32, data: Progress, size: u32) -> i32 = "RegSetKeyValueA";
+    fn sleep(ms: u32) = "Sleep";
+    fn time_period(ms: u32) -> u32 = "timeBeginPeriod";
+    fn wave_open(mut handle: u64, device: u32, format: WaveFormat, callback: u64, user: u64, flags: u32) -> u32 = "waveOutOpen";
+    fn wave_prepare(handle: u64, header: u64, size: u32) -> u32 = "waveOutPrepareHeader";
+    fn wave_write(handle: u64, header: u64, size: u32) -> u32 = "waveOutWrite";
+    fn alloc(flags: u32, size: u64) -> u64 = "GlobalAlloc";
+    fn put_samples(to: u64, @ptr from: [i16], size: u64) = "RtlMoveMemory";
+    fn put_header(to: u64, from: WaveHeader, size: u64) = "RtlMoveMemory";
+    fn get_header(mut to: WaveHeader, from: u64, size: u64) = "RtlMoveMemory";
+}

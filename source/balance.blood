@@ -1,0 +1,90 @@
+namespace bloodabbey.balance
+
+// Developer tool, not part of the game: bots play the campaign and every try is printed as a line of
+// stage,seed,try,result,seconds,keeper seconds,health,kills,total,longest wait,x,y,nails,shot,embers,storm
+// Usage: balance FIRST_SEED SEEDS [any third word for a bot that finds and uses every secret], or without arguments the cost of a frame in each keeper's hall.
+const TRIES: u64 = 12
+const LIMIT: f64 = 900.0
+
+fn number(text: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..text.len() { n = n * 10 + (text.byte(i) - '0').to_u64() }
+    n
+}
+
+fn line(g: bloodabbey.Game, b: bloodabbey.Bot, seed: u64, at: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let how = match g.phase { .Won => "won", .Died => "died", .Playing => "stuck" }
+    std.sys.Stdio.write_out("${g.stage},$seed,$at,$how,${g.time.to_u64()},${b.fight.to_u64()},${g.health.to_u64()},${g.kills},${g.total},${b.worst.to_u64()},${g.x},${g.y},${g.nails},${g.shot},${g.embers},${g.storm},${bloodabbey.keeper_lives(g) && g.boss_awake}\n")?
+}
+
+// Tries a level until it is won; the game is left as it ended.
+fn attempt(mut g: bloodabbey.Game, seed: u64, curious: bool) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for t in 0..TRIES {
+        g.seed = seed * 7919 + g.stage * 101 + t
+        let b = bloodabbey.Bot.new(seed * 1009 + g.stage * 31 + t)
+        b.curious = curious
+        bloodabbey.play_level(mut g, mut b, false, false, LIMIT, 0.02)
+        line(g, b, seed, t)?
+        if g.phase == .Won { return }
+        if t + 1 < TRIES {
+            let fresh = g.retry()
+            g = move fresh
+        }
+    }
+}
+
+// Mean and worst microseconds of step and draw over ten seconds of an unanswered keeper fight.
+fn frames() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let art = bloodabbey.make_art()
+    let s = bloodabbey.Screen.new()
+    for n in 0..bloodabbey.LEVELS {
+        let g = bloodabbey.Game.start(n)
+        for i in 0..g.monsters.len() { if g.monsters[i].full > 0.0 {
+            g.x = g.monsters[i].x - 4.5
+            g.y = g.monsters[i].y
+            g.z = g.monsters[i].z
+        } }
+        let sum: u64 = 0
+        let worst: u64 = 0
+        let steps: u64 = 0
+        for t in 0..600 {
+            g.health = 100.0
+            let a = std.perf.now_ns()
+            g.step(bloodabbey.Input { turn: 0.01 }, 0.0166)
+            let b = std.perf.now_ns()
+            g.draw(mut s, art)
+            let c = std.perf.now_ns()
+            sum += c - a
+            steps += b - a
+            worst = std.num.max(worst, c - a)
+            g.sounds.clear()
+        }
+        std.sys.Stdio.write_out("stage $n: ${sum / 600000} us a frame, ${steps / 600000} of it step, worst ${worst / 1000}, ${g.monsters.len()} monsters\n")?
+    }
+}
+
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError } {
+    let a = std.os.args()
+    if a.len() < 2 {
+        frames()?
+        return
+    }
+    let first = number(a[0])
+    let count = number(a[1])
+    for seed in first..first + count {
+        let g = bloodabbey.Game.start(0)
+        while g.stage < bloodabbey.SECRET {
+            attempt(mut g, seed, a.len() > 2)?
+            if g.stage == bloodabbey.SECRET_FROM {
+                // A side trip with the same gear.
+                g.secret = true
+                let s = g.next()
+                attempt(mut s, seed, a.len() > 2)?
+                g.secret = false
+            }
+            if g.stage + 1 == bloodabbey.SECRET { break }
+            let fresh = g.next()
+            g = move fresh
+        }
+    }
+}

@@ -1,0 +1,504 @@
+namespace bloodabbey
+
+/// Output format: 22050 Hz, 16-bit, mono.
+pub const SOUND_RATE: u64 = 22050
+pub const SOUND_EFFECTS: u64 = 25
+priv const RATE: f32 = 22050.0
+priv const VOICES: u64 = 16
+
+// ---------------------------------------------------------------------------
+// Data. Every sound, music included, is a patch: one or more rows of PATCHES
+// played by the one routine `synth`.
+
+priv const COLS: u64 = 18
+
+/// wave: 0 sine, 1 saw low-passed, 2 saw band-passed, 3 noise low-passed, 4 noise band-passed.
+/// Pitch slides f0 -> f1 (for noise that is the filter) and a saw's filter c0 -> c1, at `slide`.
+/// Times are in ms, damp (1/Q) and amp in percent, decay in tenths. A row plays `reps` times:
+/// the gap shrinks or grows by `acc` percent and the pitch by `rise` percent each time.
+/// `flut` is a tremolo in Hz.
+priv const PATCHES: [i16; 1674] = [
+    // id at   ms  wave f0   f1 slide c0   c1 damp amp att decay reps gap acc rise flut
+    // 0 nailer
+    0,    0,  120, 0,  520,   95, 60,    0,    0,   0, 100, 1, 280, 1,   0, 100, 100,  0,
+    0,    0,  140, 4, 4800, 1100, 35,    0,    0,  90, 260, 1, 340, 1,   0, 100, 100,  0,
+    0,    4,  170, 0, 2380, 2310, 20,    0,    0,   0,  25, 1, 260, 1,   0, 100, 100,  0,
+    // 1 scatterhorn
+    1,    0,  900, 1,  139,   82, 13, 5200,  500,  45, 240, 6,  35, 1,   0, 100, 100,  0,
+    1,    0,  700, 1,  197,  123, 11, 4600,  500,  45, 170, 9,  50, 1,   0, 100, 100,  0,
+    1,    0, 1000, 0,  190,   52, 12,    0,    0,   0,  90, 1,  55, 1,   0, 100, 100,  0,
+    1,    0,  450, 4, 5200,  380, 13,    0,    0, 120, 260, 1, 110, 1,   0, 100, 100,  0,
+    // 2 door: catching stone, groaning hinge, thud
+    2,    0,  160, 3,  420,  180, 20,    0,    0,  50, 220, 6, 140, 21, 52, 100, 100,  0,
+    2,    0,   90, 4, 1500,  900, 20,    0,    0,  70,  90, 4, 300, 21, 52, 100, 100,  0,
+    2,    0, 1200, 2,   47,   61,  2,  300,  520,  20, 130, 80,  2, 1,   0, 100, 100, 19,
+    2, 1140,  280, 0,  130,   48, 30,    0,    0,   0, 150, 1, 140, 1,   0, 100, 100,  0,
+    // 3 pickup
+    3,    0,  400, 0,  523,  523,  1,    0,    0,   0,  40, 3,  90, 3,  62, 100, 150,  0,
+    3,    0,  200, 0, 1052, 1052,  1,    0,    0,   0,  14, 2, 160, 3,  62, 100, 150,  0,
+    // 4 player hurt
+    4,   10,  360, 2,  188,  104,  7,  690,  480,  25, 280, 18, 65, 1,   0, 100, 100,  0,
+    4,   10,  360, 2,  188,  104,  7, 1180,  850,  20, 220, 18, 65, 1,   0, 100, 100, 24,
+    4,    0,  160, 0,  190,   62, 45,    0,    0,   0,  90, 1, 200, 1,   0, 100, 100,  0,
+    4,    0,  300, 4, 1500,  700, 12,    0,    0,  60,  80, 5, 120, 1,   0, 100, 100,  0,
+    // 5 monster alert
+    5,   50,  850, 2,   58,   97,  3,  430,  700,  25, 750, 220, 14, 1,  0, 100, 100, 37,
+    5,   50,  850, 4, 1300, 1900,  3,    0,    0,  20, 150, 220, 14, 1,  0, 100, 100, 37,
+    5,    0,   30, 4, 2300, 2100, 20,    0,    0,  15, 420, 1, 1300, 26, 60, 94, 101,  0,
+    // 6 monster hurt
+    6,    0,  320, 2,  330,  120,  9,  820,  600,  25, 260, 8,  60, 1,   0, 100, 100, 58,
+    6,    0,  320, 2,  337,  113,  9, 2150, 1500,  20, 330, 8,  60, 1,   0, 100, 100, 43,
+    6,    0,  300, 4, 2700, 1200,  9,    0,    0,  40, 120, 4,  90, 1,   0, 100, 100, 58,
+    // 7 monster death
+    7,    0, 1050, 2,  235,   41,  3,  760,  500,  25, 330, 15, 19, 1,   0, 100, 100, 27,
+    7,    0, 1050, 2,  229,   43,  3, 1750, 1100,  20, 330, 15, 19, 1,   0, 100, 100, 33,
+    7,  150,   30, 4, 1900, 1800, 20,    0,    0,  15, 330, 1, 1300, 12, 28, 118, 97,  0,
+    7,  860,  400, 0,  120,   43, 28,    0,    0,   0, 170, 1, 110, 1,   0, 100, 100,  0,
+    7,  860,  300, 3,  900,  180, 22,    0,    0,  80, 180, 1, 150, 1,   0, 100, 100,  0,
+    // 8 bolt launch
+    8,    0,  520, 4, 7400, 2600,  5,    0,    0,  70, 100, 12, 60, 1,   0, 100, 100,  0,
+    8,    0,  400, 4, 2900,  900,  8,    0,    0,   8, 170, 10, 70, 1,   0, 100, 100,  0,
+    // 9 bolt impact
+    9,    0,  300, 4, 6000,  450, 24,    0,    0, 120, 300, 1, 150, 1,   0, 100, 100,  0,
+    9,    0,  450, 0,  260,   68, 20,    0,    0,   0, 130, 1, 120, 1,   0, 100, 100,  0,
+    9,   70,   30, 4, 3600, 3300, 20,    0,    0,  15, 140, 1, 1300, 11, 18, 114, 98,  0,
+    // 10 bell toll; the music rings it higher
+    10,   0, 3300, 0,   69,   69,  1,    0,    0,   0,  14, 2,  10, 1,   0, 100, 100,  0,
+    10,   0, 3000, 0,  139,  139,  1,    0,    0,   0,  25, 1,  13, 1,   0, 100, 100,  0,
+    10,   0, 2400, 0,  164,  164,  1,    0,    0,   0,  17, 1,  15, 1,   0, 100, 100,  0,
+    10,   0, 1500, 0,  278,  278,  1,    0,    0,   0,  15, 1,  24, 1,   0, 100, 100,  0,
+    10,   0,  900, 0,  381,  381,  1,    0,    0,   0,   9, 1,  40, 2,   4, 100, 149,  0,
+    // 11 locked door
+    11,   0,  140, 0,  210,  118, 60,    0,    0,   0,  80, 1, 270, 2, 115, 100,  94,  0,
+    11,   0,  110, 0,  467,  455, 20,    0,    0,   0,  45, 1, 380, 2, 115, 100,  94,  0,
+    11,   0,   60, 4, 2400,  900, 60,    0,    0,  80, 150, 1, 700, 2, 115, 100,  90,  0,
+    // 12 level complete: a climb, then an open major chord
+    12,   0,  300, 1,  147,  147,  1, 2400,  600,  90,  90, 15, 50, 3, 190, 100, 122,  0,
+    12, 570, 2300, 1,   73,   73,  1, 2600,  400,  90,  60, 30, 15, 3,   0, 100, 200,  0,
+    12, 570, 2300, 1,  220,  220,  1, 2600,  400,  90,  50, 30, 15, 1,   0, 100, 100,  0,
+    12, 570, 2300, 1,  370,  370,  1, 2600,  400,  90,  50, 30, 15, 1,   0, 100, 100,  0,
+    12, 570, 2000, 0, 1175, 1175,  1,    0,    0,   0,  14, 2,  25, 2,   4, 100, 151,  0,
+    // 13 empty click
+    13,   0,   40, 0, 1650,  900, 25,    0,    0,   0,  40, 0, 1100, 2, 36, 100,  60,  0,
+    13,   0,   30, 4, 3200, 2500, 20,    0,    0,  60, 120, 0, 2000, 2, 36, 100,  75,  0,
+    // 14 footstep
+    14,   0,  100, 0,  135,   78, 50,    0,    0,   0,  60, 3, 340, 1,   0, 100, 100,  0,
+    14,   0,   90, 4, 1100,  600, 20,    0,    0,  90, 110, 3, 330, 2,  55, 100, 130,  0,
+    // 15 thurible hurl: chain, then whoosh
+    15,   0,   45, 4, 3400, 3000, 20,    0,    0,  15, 210, 1, 900, 7,  44,  90, 103,  0,
+    15,   0,   70, 0, 2150, 2090, 20,    0,    0,   0,   9, 1, 600, 5,  61,  92, 108,  0,
+    15,  90,  480, 4,  420, 1900,  5,    0,    0,  45, 190, 170, 50, 1,  0, 100, 100,  0,
+    // 16 explosion
+    16,   0, 1300, 3, 4200,  150,  8,    0,    0,  90, 330, 2,  32, 1,   0, 100, 100,  0,
+    16,   0,  900, 0,  170,   46,  9,    0,    0,   0, 150, 1,  50, 1,   0, 100, 100,  0,
+    16, 140,   60, 4, 1500, 1000, 20,    0,    0,  40,  90, 1, 700, 12, 40, 112,  95,  0,
+    // 17 storm lantern zap
+    17,   0,   68, 2,  290,  150, 30, 1900,  900,  45, 150, 4, 250, 1,   0, 100, 100,  0,
+    17,   0,   60, 4, 2600, 1500, 30,    0,    0,  50,  60, 5, 300, 1,   0, 100, 100,  0,
+    // 18 lift
+    18,   0, 1350, 1,   46,   58,  6,  300,  480,  60,  70, 140, 2, 1,   0, 100, 100,  9,
+    18,   0, 1350, 0,   92,  116,  6,    0,    0,   0,  12, 140, 2, 1,   0, 100, 100,  0,
+    18,   0,  150, 0,  180,   84, 50,    0,    0,   0, 110, 1, 260, 2, 1280, 100, 85,  0,
+    18,   0,   70, 4, 1900,  800, 50,    0,    0,  60, 130, 1, 600, 2, 1280, 100, 85,  0,
+    // 19 boss roar
+    19,   0, 1900, 2,   74,   43,  2,  520,  300,  30, 420, 90, 10, 1,   0, 100, 100, 23,
+    19,   0, 1900, 2,  112,   65,  2, 1150,  700,  25, 420, 90, 10, 1,   0, 100, 100, 29,
+    19,   0, 1700, 4, 2300, 1100,  2,    0,    0,  30, 120, 140, 14, 1,  0, 100, 100, 23,
+    19,   0, 1500, 0,   95,   40,  3,    0,    0,   0,  40, 40, 14, 1,   0, 100, 100,  0,
+    // 20 respawn shimmer
+    20,   0,  420, 0,  784,  788,  1,    0,    0,   0,  20, 25, 70, 6,  70, 100, 125,  0,
+    // 21 bone harrow: ratchet, snap, whirring wheel
+    21,   0,   30, 4, 1700, 1300, 20,    0,    0,  25, 230, 0, 1100, 5,  30,  88, 109,  0,
+    21, 125,  120, 0,  410,  120, 45,    0,    0,   0, 100, 0, 260, 1,   0, 100, 100,  0,
+    21, 125,   90, 4, 3000,  900, 30,    0,    0,  80, 200, 0, 380, 1,   0, 100, 100,  0,
+    21, 130,  380, 2,   92,  148,  5,  700, 1500,  25, 800, 15, 28, 1,   0, 100, 100, 38,
+    21, 130,  380, 4, 1200, 2300,  5,    0,    0,  30, 260, 20, 28, 1,   0, 100, 100, 38,
+    // 22 rose lens: a glass chord, then its shards
+    22,   0,  430, 0,  932,  940,  2,    0,    0,   0,  45, 12, 25, 3,   0, 100, 139, 27,
+    22, 350,   90, 0, 3700, 3650, 10,    0,    0,   0,  34, 0, 480, 13, 14, 108,  95,  0,
+    22, 350,  260, 4, 5200, 2600,  9,    0,    0,  50, 130, 1, 170, 1,   0, 100, 100,  0,
+    // 23 drowned bell: pressure thump, then a muffled toll
+    23,   0,  380, 0,  104,   33, 14,    0,    0,   0, 150, 4,  80, 1,   0, 100, 100,  0,
+    23,   0,  500, 3,  700,  120,  9,    0,    0,  70, 160, 6,  90, 1,   0, 100, 100,  0,
+    23,  20, 1580, 0,   63,   61,  1,    0,    0,   0,  60, 9,  16, 1,   0, 100, 100,  3,
+    23,  20, 1500, 0,  151,  146,  1,    0,    0,   0,  50, 9,  22, 2,   0, 100, 173,  4,
+    // 24 secret: two voices a half step apart climb in fifths
+    24,   0,  520, 0,  294,  294,  1,    0,    0,   0,  40, 9,  35, 3, 240, 100, 150,  0,
+    24, 120,  560, 0,  312,  312,  1,    0,    0,   0,  34, 9,  26, 3, 240, 100, 150,  6,
+    24,   0, 1180, 1,  147,  147,  1,  300,  900,  60,  30, 200, 9,  1,   0, 100, 100,  5,
+    // Instruments: 25 kick, 26 struck plate, 27 shaker, 28 bass, 29 drone
+    25,   0,  240, 0,  190,   48, 38,    0,    0,   0,  85, 1, 130, 1,   0, 100, 100,  0,
+    26,   0,  200, 4, 2600, 1300, 20,    0,    0,  90, 110, 1, 210, 1,   0, 100, 100,  0,
+    26,   0,  150, 0,  263,  181, 40,    0,    0,   0,  30, 1, 220, 1,   0, 100, 100,  0,
+    27,   0,   70, 4, 6800, 6000, 20,    0,    0,  60,  65, 4, 480, 1,   0, 100, 100,  0,
+    28,   0,  190, 1,  100,  100,  1, 1300,  180,  55,  95, 4,  70, 1,   0, 100, 100,  0,
+    29,   0, 4400, 1,  100,  100,  1,  500,  260,  90,  22, 900, 1, 2,   0, 100, 150,  0,
+    // 30 boss bass, 31 choir, 32 war horn
+    30,   0,  170, 1,  100,  100, 14, 3200,  500,  45, 120, 2,  60, 1,   0, 100, 100,  0,
+    30,   0,  170, 1,  200,  199,  9, 2400,  400,  50,  40, 2,  80, 1,   0, 100, 100,  0,
+    31,   0, 3300, 2,  200,  200,  1,  620,  560,  30, 120, 500, 1, 3,   0, 100, 150,  5,
+    31,   0, 3300, 2,  400,  400,  1, 1080, 1150,  20, 130, 700, 1, 1,   0, 100, 100,  6,
+    32,   0,  700, 1,  139,  139,  4, 2800,  700,  70,  60, 25, 30, 2,   0, 100, 200,  0,
+]
+
+/// Peak of each effect at volume 1, in percent.
+priv const STEP_LEVELS: [u8; 25] = [62, 92, 60, 50, 72, 70, 68, 80, 55, 78, 80, 60, 72, 38, 30, 55, 92, 34, 50, 90, 22, 62, 50, 84, 45]
+
+// Tracks of 12 phrases. A digit is a degree of the track's scale, a dot is a rest.
+// 0: phrygian, driving, 133 bpm. 1: harmonic minor, a slow dirge in triple time.
+// 2: half-whole diminished, frantic. 3: natural minor, a drowned choir, slow.
+// 4: dorian, clanking along in five. 5: locrian, creeping, in seven.
+// 6: boss, phrygian dominant, 189 bpm. 7: grand boss, hungarian minor, 200 bpm.
+priv const SND_TRACKS: u64 = 8
+
+/// Samples in a step, and steps in a phrase.
+priv const TRACK_STEP: [u64; 8] = [2480, 3700, 2100, 3300, 2700, 2600, 1750, 1650]
+priv const PHRASE: [u8; 8] = [32, 24, 32, 24, 20, 28, 32, 32]
+/// Tonic in Hz: D, A, E, C#, G, B, F#, G#.
+priv const TONIC: [f32; 8] = [73.4, 55.0, 82.4, 69.3, 49.0, 61.7, 46.2, 51.9]
+priv const SCALE: [u8; 56] = [
+    0, 1, 3, 5, 7, 8, 10, 0, 2, 3, 5, 7, 8, 11, 0, 1, 3, 4, 6, 7, 9, 0, 2, 3, 5, 7, 8, 10,
+    0, 2, 3, 5, 7, 9, 10, 0, 1, 3, 5, 6, 8, 10, 0, 1, 4, 5, 7, 8, 10, 0, 2, 3, 6, 7, 8, 11,
+]
+/// Patches for the bass, the pad under each phrase and the lead.
+priv const SND_BAND: [u8; 24] = [
+    28, 29, 10, 28, 29, 10, 28, 29, 10, 28, 31, 10, 28, 29, 32, 28, 29, 10, 30, 29, 32, 30, 31, 10,
+]
+/// Bass degree added in each phrase.
+priv const ROOTS: [u8; 96] = b"001002104310003002310344001100330211000055332244000303000434001001004310000011003410005533001144"
+priv const BASS: [u8; 256] = b"0.00.0.70.01.0..00.0.04.0.0.2.1.0.....0.4...0.....3.2.1.........0700.0700.700.1.0700.0703.2.1.0.0.......4.....0...2.............0.0.3.0..2.0.4..3.1.............0..0...1..0....0..0...4..3......00.0070.00.008.100.0070.04.3.2.10.000.000.000.070.000.0004.43.21"
+/// 5 kick, 6 plate, 7 shaker (which waits for the third phrase).
+priv const DRUMS: [u8; 256] = b"5.7.6.5.7.5.6.7.5.7.6.5.7.5.675.5..7..6..7..5..7.56..7.5........577567575775675757756757577565655.....7...7...5...7.7...........5.7.6.7.5.7.6.5.7.76............5..7...5..7..6.5..7...7.6..7....5757675757576757575767575757656657556755575567555755675556565666"
+/// The lead, four slots a phrase.
+priv const BELLS: [u8; 384] = b"7.4....3....8.7..1..7.4..5..3...9.7..5....4.1...4...2...0...1...4...7...6.4.2...9...8...7.4.6...7......8....7.9....6....3......4..7....8.1......7.9.4...8.7.2...5.9.7...4.3.1...9.8.7...6.4.2...4.......6.5.....2.4.....7...3...4.......6...8...1......6....4......8....1....7......3.......6..50.4.0.5.0.4.7.5.1.5.1.8.0.4.0.7.3.7.4.8.1.5.4.1.7.897.4.5.798.7.3.576.5.7.987.4.8.643.1.4.689.86"
+
+// ---------------------------------------------------------------------------
+// Synthesis
+
+priv fn patch(row: u64, col: u64) -> f32 {
+    PATCHES[row * COLS + col].to_f32()
+}
+
+/// Sine of a phase in turns, 0..1, by parabolas: error about 0.001.
+priv fn sine(p: f32) -> f32 {
+    let x = 1.0 - 2.0 * p
+    let y = 4.0 * x * (1.0 - std.f32.abs(x))
+    y + 0.225 * (y * std.f32.abs(y) - y)
+}
+
+/// Adds patch `id` to `o` from sample `at`, its pitch times `ratio`. What runs past the end
+/// wraps to the start, which is what makes the music loop seamless.
+priv fn synth(mut o: Vec<f32>, id: u64, at: u64, ratio: f32, gain: f32) {
+    let seed: u32 = at.to_u32() + 77_1531
+    for row in 0..PATCHES.len() / COLS {
+        if patch(row, 0) != id.to_f32() { continue }
+        let wave = patch(row, 3)
+        let start = patch(row, 1)
+        let gap = patch(row, 14)
+        let pitch = ratio
+        for _rep in 0..patch(row, 13).to_u64() {
+            let k = (at + (start * 22.05).to_u64()) % o.len()
+            let count = (patch(row, 2) * 22.05).to_u64()
+            let hz = patch(row, 4) * pitch
+            let hz_end = patch(row, 5) * pitch
+            let cut = patch(row, 7)
+            let cut_end = patch(row, 8)
+            let slide = patch(row, 6) / RATE
+            let flut = patch(row, 17) / RATE
+            let rise = 1.0 / (patch(row, 11) * 22.05 + 1.0)
+            let fall = 6.0 / count.to_f32()
+            let fade = 1.0 - patch(row, 12) * 0.1 / RATE
+            let damp = patch(row, 9) * 0.01
+            let level = patch(row, 10) * 0.01 * gain
+            let swell: f32 = 0.0
+            let left: f32 = 6.0
+            let p: f32 = 0.0
+            // A second, slightly sharp oscillator: a chorus on saws, a slow beat in bells.
+            let p2: f32 = 0.0
+            let trem: f32 = 0.0
+            let a: f32 = 0.0
+            let b: f32 = 0.0
+            for _i in 0..count {
+                hz += (hz_end - hz) * slide
+                cut += (cut_end - cut) * slide
+                p += hz / RATE
+                p2 += hz * 1.004 / RATE
+                if p >= 1.0 { p -= 1.0 }
+                if p2 >= 1.0 { p2 -= 1.0 }
+                seed = seed ^ (seed << 13)
+                seed = seed ^ (seed >> 17)
+                seed = seed ^ (seed << 5)
+                let x = if wave == 0.0 {
+                    sine(p) + sine(p2)
+                } else if wave < 3.0 {
+                    p + p2 - 1.0
+                } else {
+                    seed.to_f32() / 2147483648.0 - 1.0
+                }
+                if wave > 0.0 {
+                    let g = 3.1416 * (if wave < 3.0 { cut } else { hz }) / RATE
+                    let v = (a + g * (x - b)) / (1.0 + g * (g + damp))
+                    let low = b + g * v
+                    a = 2.0 * v - a
+                    b = 2.0 * low - b
+                    x = if wave == 1.0 || wave == 3.0 { low } else { v * damp }
+                }
+                trem += flut
+                if trem >= 1.0 { trem -= 1.0 }
+                if flut > 0.0 { x *= 0.6 + 0.4 * sine(trem) }
+                swell = std.num.min(swell + rise, 1.0)
+                left -= fall
+                level *= fade
+                o[k] += x * level * swell * std.num.min(left, 1.0)
+                k += 1
+                if k == o.len() { k = 0 }
+            }
+            pitch *= patch(row, 16) * 0.01
+            // Noisy repeats stumble; notes keep time.
+            start += if wave < 3.0 { gap } else { gap * (1.0 + 0.25 * (seed.to_f32() / 2147483648.0 - 1.0)) }
+            gap *= patch(row, 15) * 0.01
+        }
+    }
+}
+
+/// Saturates gently, then sets the peak.
+priv fn finish(mut o: Vec<f32>, level: f32) {
+    let peak: f32 = 0.0001
+    for i in 0..o.len() {
+        o[i] = o[i] / (1.0 + 0.6 * std.f32.abs(o[i]))
+        peak = std.num.max(peak, std.f32.abs(o[i]))
+    }
+    for i in 0..o.len() { o[i] = o[i] * level / peak }
+}
+
+/// Frequency of degree `d` of track `t`.
+priv fn note(t: u64, d: u64) -> f32 {
+    let hz = TONIC[t]
+    for _i in 0..SCALE[t * 7 + d % 7].to_u64() + d / 7 * 12 { hz *= 1.0594631 }
+    hz
+}
+
+/// One patch on its own, without the silence after it.
+priv fn snd_one(id: u64, ratio: f32) -> Vec<f32> {
+    let o = Vec.filled<f32>(100000, 0.0)
+    synth(mut o, id, 0, ratio, 1.0)
+    let n = o.len()
+    while n > 1 && o[n - 1] == 0.0 { n -= 1 }
+    o.truncate(n)
+    move o
+}
+
+/// Adds a pitched note, wrapping like `synth`. Each is synthesised once, then copied from `kept`.
+priv fn snd_note(mut o: Vec<f32>, mut kept: Vec<Vec<f32>>, id: u64, at: u64, t: u64, d: u64, scale: f32, gain: f32) {
+    let key = id * 20 + d
+    if kept[key].len() == 0 { kept[key] = snd_one(id, note(t, d) * scale) }
+    let k = at % o.len()
+    for x in kept[key] {
+        o[k] += x * gain
+        k += 1
+        if k == o.len() { k = 0 }
+    }
+}
+
+priv fn render_track(t: u64) -> Vec<f32> {
+    let step = TRACK_STEP[t]
+    let per = PHRASE[t].to_u64()
+    let o = Vec.filled<f32>(step * per * 12, 0.0)
+    let kept: Vec<Vec<f32>> = []
+    for _i in 0..33 * 20 { kept.push([]) }
+    for s in 0..per * 12 {
+        let at = s * step
+        let k = s % per
+        let root = (ROOTS[t * 12 + s / per] - '0').to_u64()
+        let drum = DRUMS[t * 32 + k]
+        if drum != '.' && (drum != '7' || s >= per * 2) {
+            synth(mut o, (drum - '0').to_u64() + 20, at, 1.0, 1.0)
+        }
+        let bass = BASS[t * 32 + k]
+        if bass != '.' {
+            snd_note(mut o, mut kept, SND_BAND[t * 3].to_u64(), at, t, root + (bass - '0').to_u64(), 0.01, 1.0)
+        }
+        if k == 0 { snd_note(mut o, mut kept, SND_BAND[t * 3 + 1].to_u64(), at, t, root, 0.01, 1.0) }
+        let bell = BELLS[t * 48 + s * 4 / per]
+        if k % (per / 4) == 0 && bell != '.' {
+            let lead = SND_BAND[t * 3 + 2].to_u64()
+            let d = (bell - '0').to_u64()
+            snd_note(mut o, mut kept, lead, at, t, d, 0.0288, 0.5)
+            snd_note(mut o, mut kept, lead, at + step * 3, t, d, 0.0288, 0.2)
+        }
+    }
+    finish(mut o, 0.42)
+    move o
+}
+
+// ---------------------------------------------------------------------------
+// Mixer
+
+/// A sound in the bank from `pos` to `end`; finished when they meet.
+@derive(Copy)
+priv struct Voice {
+    pos: u64
+    end: u64
+    volume: f32
+}
+
+/// A looping piece of music; no samples means silence.
+priv struct SndTrack {
+    wave: Vec<f32>
+    pos: u64
+}
+
+priv fn SndTrack.load(t: u64) -> SndTrack {
+    SndTrack { wave: if t < SND_TRACKS { render_track(t) } else { [] }, pos: 0 }
+}
+
+priv fn SndTrack.next(mut t: SndTrack) -> f32 {
+    if t.wave.len() == 0 { return 0.0 }
+    let x = t.wave[t.pos]
+    t.pos = (t.pos + 1) % t.wave.len()
+    x
+}
+
+/// Every effect, pre-rendered, the level's two tracks, and the voices playing, oldest first.
+pub struct Mixer {
+    /// Loudness of music and effects, 0 to 1.
+    music: f32
+    effects: f32
+    priv bank: Vec<f32>
+    priv starts: Vec<u64>
+    priv level: SndTrack
+    priv boss: SndTrack
+    priv boss_on: bool
+    /// 0 is all level music, 1 all boss music.
+    priv blend: f32
+    priv voices: Vec<Voice>
+    /// What a cut-off voice or track was putting out; it dies away instead of clicking.
+    priv residue: f32
+}
+
+/// Renders all effects. The music starts silent.
+pub fn Mixer.new() -> Mixer {
+    let bank: Vec<f32> = []
+    let starts: Vec<u64> = [0]
+    for id in 0..SOUND_EFFECTS {
+        let o = snd_one(id, 1.0)
+        finish(mut o, STEP_LEVELS[id].to_f32() * 0.01)
+        for x in o { bank.push(x) }
+        starts.push(bank.len())
+    }
+    Mixer {
+        music: 1.0
+        effects: 1.0
+        bank: move bank
+        starts: move starts
+        level: SndTrack.load(SND_TRACKS)
+        boss: SndTrack.load(SND_TRACKS)
+        boss_on: false
+        blend: 0.0
+        voices: Vec.filled<Voice>(VOICES, Voice { pos: 0, end: 0, volume: 0.0 })
+        residue: 0.0
+    }
+}
+
+/// Starts effect `id` at `volume` (0 to 1). With 16 voices busy, the oldest gives way.
+pub fn Mixer.play(mut m: Mixer, id: u64, volume: f64) {
+    // Written so that a NaN volume is ignored too.
+    if id >= SOUND_EFFECTS || !(volume > 0.0) { return }
+    let slot: u64 = 0
+    while slot < VOICES && m.voices[slot].pos < m.voices[slot].end { slot += 1 }
+    if slot == VOICES {
+        slot = 0
+        m.residue += m.bank[m.voices[0].pos] * m.voices[0].volume * m.effects
+    }
+    for i in slot..VOICES - 1 {
+        let next = m.voices[i + 1]
+        m.voices[i] = next
+    }
+    m.voices[VOICES - 1] = Voice {
+        pos: m.starts[id]
+        end: m.starts[id + 1]
+        volume: std.num.min(volume, 1.0).to_f32()
+    }
+}
+
+/// Renders both tracks and plays `track` from its start. A number above 7 is silence.
+pub fn Mixer.load_level(mut m: Mixer, track: u64, boss_track: u64) {
+    m.residue += (m.level.next() * (1.0 - m.blend) + m.boss.next() * m.blend) * m.music
+    m.level = SndTrack.load(track)
+    m.boss = SndTrack.load(boss_track)
+    m.boss_on = false
+    m.blend = 0.0
+}
+
+/// Crossfades to the boss track, from its start, or back to where the level track stopped.
+pub fn Mixer.set_boss(mut m: Mixer, on: bool) {
+    if on && m.blend == 0.0 { m.boss.pos = 0 }
+    m.boss_on = on
+}
+
+/// Mixes the next `out.len()` samples of music and voices. Never allocates.
+pub fn Mixer.fill(mut m: Mixer, mut out: [i16]) {
+    for i in 0..out.len() {
+        let sum = m.residue
+        m.residue *= 0.985
+        // A crossfade lasts 60 ms.
+        m.blend = std.num.clamp(m.blend + (if m.boss_on { 0.00075 } else { -0.00075 }), 0.0, 1.0)
+        if m.blend < 1.0 { sum += m.level.next() * (1.0 - m.blend) * m.music }
+        if m.blend > 0.0 { sum += m.boss.next() * m.blend * m.music }
+        for v in 0..VOICES {
+            let voice = m.voices[v]
+            if voice.pos < voice.end {
+                sum += m.bank[voice.pos] * voice.volume * m.effects
+                m.voices[v].pos = voice.pos + 1
+            }
+        }
+        // Exact up to 0.7, then bends smoothly towards 1.
+        let over = std.f32.abs(sum) - 0.7
+        if over > 0.0 {
+            let y = 0.7 + 0.3 * over / (0.3 + over)
+            sum = if sum < 0.0 { -y } else { y }
+        }
+        out[i] = (sum * 32767.0).to_i16()
+    }
+}
+
+test "a busy mix is loud, stays in range and falls silent" {
+    let m = Mixer.new()
+    let out = Vec.filled<i16>(2048, 0)
+    m.load_level(0, 7)
+    m.set_boss(true)
+    m.play(SOUND_EFFECTS, 1.0)
+    // More than 16, so voices get stolen.
+    for i in 0..40 { m.play(i % SOUND_EFFECTS, 1.0) }
+    m.fill(mut out)
+    let energy = 0.0
+    for x in out {
+        assert x > -32767 && x < 32767
+        energy += x.to_f64() * x.to_f64()
+    }
+    assert energy / 2048.0 > 1000000.0
+
+    // The longest effect is under 4 seconds.
+    m.load_level(8, 8)
+    for _i in 0..44 { m.fill(mut out) }
+    for x in out { assert x == 0 }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn snd_fill_unallocated(mut m: Mixer, mut out: [i16]) { m.fill(mut out) }
+
+test "the boss track starts at once, and asking again changes nothing" {
+    let m = Mixer.new()
+    let out = Vec.filled<i16>(1500, 0)
+    m.load_level(8, 7)
+    m.fill(mut out)
+    for x in out { assert x == 0 }
+    m.set_boss(true)
+    snd_fill_unallocated(mut m, mut out)
+    m.set_boss(true)
+    assert m.boss.pos == 1500 && m.blend == 1.0 && out[1499] != 0
+    m.set_boss(false)
+    m.fill(mut out)
+    m.fill(mut out)
+    for x in out { assert x == 0 }
+}
